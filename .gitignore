@@ -1,0 +1,47 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+.env
+.env.*
+*.env
+
+# Django
+staticfiles/
+media/
+
+# SQLite (local dev)
+*.sqlite3
+*.db
+db.sqlite3
+
+# OS/IDE
+.DS_Store
+.vscode/
+.idea/
+
+# Logs
+*.log
+logs/
+
+# ngrok config and outputs
+ngrok.yml
+*.ngrok.yml
+ngrok_output.log
+
+# Virtual envs
+venv/
+ENV/
+.venv/
+
+# Build/Dist
+build/
+dist/
+*.egg-info/
+
+# Node leftovers (if any tooling present)
+node_modules/
+
+
