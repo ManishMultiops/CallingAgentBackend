@@ -41,8 +41,8 @@ def get_completion(
     prompt,
     api_key=None,
     model="gpt-3.5-turbo",
-    max_tokens=None,
-    temperature=0.7,
+    max_tokens=128,
+    temperature=0.3,
     system_instruction=None
 ):
     """

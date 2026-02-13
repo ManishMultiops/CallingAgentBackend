@@ -26,6 +26,7 @@ def detect_call_termination(user_input):
         
         Examples of termination/not interested:
         - "No thanks"
+        - "No thanks you so much"
         - "I'm not interested"
         - "Goodbye"
         - "I have to go"
@@ -36,6 +37,15 @@ def detect_call_termination(user_input):
         - "Stop calling"
         - "I already have what I need"
         - "Not for me"
+        - "Okay, thank you"
+        - "Okay thanks"
+        - "Thank you"
+        - "Thanks"
+        - "Okay"
+        - "Alright, thank you"
+        - "That's all, thank you"
+        - "I'm good, thank you"
+        - "No more questions, thank you"
         
         Examples of NOT termination (want to continue):
         - "Tell me more"
@@ -63,6 +73,24 @@ def detect_call_termination(user_input):
 
 def detect_call_termination_fallback(user_input):
     """Fallback termination detection using keyword lists"""
+    # First, validate that input contains actual English words (not just random characters)
+    # This prevents false positives from noise/random text
+    import re as re_module
+    words = user_input.split()
+    english_chars = sum(1 for word in words for char in word if char.isalpha() and ord(char) < 128)
+    total_chars = sum(len(word) for word in words if word)
+    
+    # If less than 50% of characters are English letters, likely noise - don't terminate
+    if total_chars > 0 and english_chars / total_chars < 0.5:
+        print(f"Termination rejected: Input contains too many non-English characters: '{user_input}'")
+        return False
+    
+    # Check if input is too short or contains mostly special characters (likely noise)
+    alphanumeric_ratio = sum(1 for c in user_input if c.isalnum()) / len(user_input) if user_input else 0
+    if alphanumeric_ratio < 0.4:
+        print(f"Termination rejected: Input contains too many special characters: '{user_input}'")
+        return False
+    
     termination_keywords = [
         # English termination phrases
         'no thanks', 'no thank you', 'not interested', 'not interested',
@@ -78,6 +106,15 @@ def detect_call_termination_fallback(user_input):
         'i\'m not interested', 'i don\'t want', 'i don\'t need',
         'i\'m busy', 'i can\'t', 'i can not', 'not for me',
         'not looking', 'no interest', 'no thank', 'thanks but no',
+        # Polite endings
+        # Polite endings - REMOVED to prevent premature termination
+        # 'okay thank you', 'okay thanks', 'ok thanks', 'ok thank you',
+        # 'thank you', 'thanks', 'thank you so much', 'thanks a lot',
+        # 'alright thank you', 'alright thanks', 'that\'s all thank you',
+        # 'that\'s all thanks', 'i\'m good thank you', 'i\'m good thanks',
+        'no more questions thank you', 'no more questions thanks',
+        'that\'s it thank you', 'that\'s it thanks', 'all set thank you',
+        'all set thanks', 'i\'m done thank you', 'i\'m done thanks',
         
         # Hindi termination phrases
         'नहीं धन्यवाद', 'धन्यवाद नहीं', 'रुचि नहीं', 'दिलचस्पी नहीं',
@@ -107,19 +144,50 @@ def detect_call_termination_fallback(user_input):
         '不感兴趣', '不', '绝对不', '肯定不',
         '我不感兴趣', '我不想要', '我不需要',
         '我很忙', '我不能', '我不能', '不适合我',
-        '不寻找', '没兴趣', '谢谢不', '谢谢但不要'
+        '不寻找', '没兴趣', '谢谢不', '谢谢但不要',
+        
+        # French termination phrases
+        'non merci', 'pas intéressé', 'pas intéressée', 'plus tard', 'au revoir',
+        'raccrocher', 'arrêter d\'appeler', 'ne pas appeler', 'pas maintenant',
+        'occupé', 'occupée', 'pas disponible', 'peut pas parler',
+        'dois y aller', 'je dois partir', 'pas aujourd\'hui', 'peut-être plus tard',
+        'pas envie', 'pas besoin', 'déjà choisi', 'déjà acheté',
+        'pas pour moi', 'pas de questions', 'c\'est tout merci'
     ]
     
     user_input_lower = user_input.lower().strip()
     
-    # Check for direct termination phrases
-    for keyword in termination_keywords:
-        if keyword in user_input_lower:
-            print(f"Termination detected: '{keyword}' in '{user_input_lower}'")
-            return True
+    # Require minimum length for termination detection (avoid single characters or very short noise)
+    if len(user_input_lower) < 2:
+        print(f"Termination rejected: Input too short: '{user_input}'")
+        return False
     
-    # Check for patterns like "no, thanks" or "no thank you"
-    no_thanks_patterns = [
+    # Check for direct termination phrases (exact or contained match)
+    for keyword in termination_keywords:
+        # Use word boundary matching for better accuracy (avoid partial matches in random text)
+        if len(keyword) >= 3:  # For longer keywords, check if it's a word
+            # Check if keyword appears as a complete word or phrase
+            if keyword in user_input_lower:
+                # Additional validation: ensure it's not just a substring in random text
+                # Check if surrounding context makes sense
+                keyword_index = user_input_lower.find(keyword)
+                if keyword_index >= 0:
+                    # Check if it's at word boundaries or start/end of string
+                    before_char = user_input_lower[keyword_index - 1] if keyword_index > 0 else ' '
+                    after_char = user_input_lower[keyword_index + len(keyword)] if keyword_index + len(keyword) < len(user_input_lower) else ' '
+                    
+                    # If surrounded by spaces or at boundaries, it's likely a real phrase
+                    if (before_char in ' ,.!?;:' or keyword_index == 0) and (after_char in ' ,.!?;:' or keyword_index + len(keyword) == len(user_input_lower)):
+                        print(f"Termination detected: '{keyword}' in '{user_input_lower}'")
+                        return True
+        else:
+            # For short keywords, check exact match or as complete word
+            if keyword == user_input_lower or f' {keyword} ' in f' {user_input_lower} ' or user_input_lower.startswith(keyword + ' ') or user_input_lower.endswith(' ' + keyword):
+                print(f"Termination detected: '{keyword}' in '{user_input_lower}'")
+                return True
+    
+    # Check for patterns like "no, thanks" or "okay, thank you"
+    termination_patterns = [
         r'^no\s*,?\s*thanks?$',
         r'^no\s*,?\s*thank\s+you$',
         r'^not\s+interested$',
@@ -132,10 +200,24 @@ def detect_call_termination_fallback(user_input):
         r'^i\s+don\'\s*t\s+want$',
         r'^i\s+don\'\s*t\s+need$',
         r'^i\'\s*m\s+busy$',
-        r'^i\s+can\'\s*t$'
+        r'^i\s+can\'\s*t$',
+        # Polite endings - only when "okay" is combined with thanks
+        r'^ok(ay)?\s*,?\s*(thank\s+you|thanks?)$',
+        r'^alright\s*,?\s*(thank\s+you|thanks?)$',
+        r'^that\'\s*s\s+all\s*,?\s*(thank\s+you|thanks?)$',
+        r'^i\'\s*m\s+good\s*,?\s*(thank\s+you|thanks?)$',
+        r'^no\s+more\s+questions\s*,?\s*(thank\s+you|thanks?)$',
+        r'^that\'\s*s\s+it\s*,?\s*(thank\s+you|thanks?)$',
+        r'^all\s+set\s*,?\s*(thank\s+you|thanks?)$',
+        r'^i\'\s*m\s+done\s*,?\s*(thank\s+you|thanks?)$',
+        # Mixed polite refusal patterns
+        r'^no\s*,?\s*thanks?\s*(you)?\s*(so\s+much|very\s+much|a\s+lot)?$',
+        r'^no\s*,?\s*thank\s+you\s*(so\s+much|very\s+much|a\s+lot)?$',
+        # Standalone thank you - REMOVED to avoid false positives
+        # r'^(thank\s+you|thanks?)(\s+(so\s+much|a\s+lot|very\s+much|anyway|for\s+your\s+help))?$'
     ]
     
-    for pattern in no_thanks_patterns:
+    for pattern in termination_patterns:
         if re.match(pattern, user_input_lower):
             print(f"Termination pattern matched: '{pattern}' in '{user_input_lower}'")
             return True
@@ -208,6 +290,28 @@ def generate_termination_response(user_input, property_context=None, language='e
                 response = "我理解。感谢您今天抽出时间与我交谈。 "
                 response += "如果您将来对我们的房产有任何问题， "
                 response += "请不要犹豫与我们联系。祝您有美好的一天！"
+        elif language == 'fr':
+            # French responses
+            if any(word in user_input_lower for word in ['pas intéressé', 'pas intéressée', 'pas besoin', 'pas envie']):
+                response = "Je comprends parfaitement. Merci d'avoir pris le temps de me parler aujourd'hui. "
+                response += "Si vous changez d'avis ou connaissez quelqu'un qui pourrait être intéressé par nos propriétés, "
+                response += "n'hésitez pas à nous contacter. Passez une excellente journée !"
+                
+            elif any(word in user_input_lower for word in ['occupé', 'occupée', 'pas maintenant', 'plus tard']):
+                response = "Pas de problème ! Je comprends que vous soyez occupé. "
+                response += "Merci d'avoir pris un moment pour me parler. "
+                response += "Si vous souhaitez discuter de nos propriétés à un moment plus opportun, "
+                response += "n'hésitez pas à nous recontacter. Bonne journée !"
+                
+            elif any(word in user_input_lower for word in ['au revoir', 'dois y aller', 'dois partir']):
+                response = "Bien sûr ! Merci beaucoup pour votre temps aujourd'hui. "
+                response += "Ce fut un plaisir de discuter avec vous. "
+                response += "Passez une excellente journée et prenez soin de vous !"
+                
+            else:
+                response = "Je comprends. Merci d'avoir pris le temps de me parler aujourd'hui. "
+                response += "Si vous avez des questions sur nos propriétés à l'avenir, "
+                response += "n'hésitez pas à nous contacter. Passez une excellente journée !"
         else:
             # English responses (original)
             if any(word in user_input_lower for word in english_not_interested):

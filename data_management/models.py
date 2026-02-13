@@ -49,6 +49,7 @@ class Lead(models.Model):
         ('en', 'English'),
         ('hi', 'Hindi'),
         ('zh', 'Chinese'),
+        ('fr', 'French'),
     ]
     
     name = models.CharField(max_length=100)

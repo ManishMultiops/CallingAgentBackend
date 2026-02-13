@@ -44,13 +44,8 @@ def generate_property_response_sync(user_input, property_context=None, product_i
         except Exception:
             pass
 
-        if not openai_api_key:
-            if language == 'hi':
-                return "आपकी रुचि के लिए धन्यवाद। हमारा कोई व्यक्ति जल्द ही आपसे संपर्क करेगा।"
-            elif language == 'zh':
-                return "感谢您的兴趣。我们会很快有人联系您。"
-            else:
-                return "Thank you for your interest. We'll have someone contact you soon."
+        # Continue with processing even if API key is not available - let agent_helper handle it
+        # This prevents generic fallback messages and allows proper response generation
         
         # Parse property context - it might come as a JSON string from database
         parsed_property_context = None
@@ -68,44 +63,51 @@ def generate_property_response_sync(user_input, property_context=None, product_i
             elif isinstance(property_context, dict):
                 parsed_property_context = property_context
         
-        # Build property context for the prompt
+        # Build property context for the prompt (more flexible approach)
         property_info = ""
         if parsed_property_context and isinstance(parsed_property_context, dict):
-            # Validate the property context
-            if not validate_property_context(parsed_property_context):
-                if language == 'hi':
-                    return "माफ करें, संपत्ति की जानकारी उपलब्ध नहीं है। कृपया हमारे कार्यालय से संपर्क करें।"
-                elif language == 'zh':
-                    return "抱歉，房产信息不可用。请联系我们的办公室。"
-                else:
-                    return "I'm sorry, property information is not available. Please contact our office."
-            
             try:
-                price = int(float(parsed_property_context.get('price', 0)))
-                price_formatted = f"₹{price:,}"
-            except (ValueError, TypeError):
-                price_formatted = f"₹{parsed_property_context.get('price', '0')}"
-            
-            property_info = f"""
-SPECIFIC PROPERTY INFORMATION (USE THIS EXACT DATA):
-- Property Name: {parsed_property_context.get('name', 'Property')}
-- Exact Location/Address: {parsed_property_context.get('location', 'Location not specified')}
-- Property Type: {parsed_property_context.get('property_type', 'Property type not specified')}
-- Exact Price: {price_formatted}
-- Area/Size: {parsed_property_context.get('area', 'Area not specified')}
-- Description: {parsed_property_context.get('description', 'No description available')}
-- Amenities: {parsed_property_context.get('amenities', 'Standard amenities')}
+                # Try to format price, but don't fail if it's missing or invalid
+                try:
+                    price = int(float(parsed_property_context.get('price', 0)))
+                    price_formatted = f"₹{price:,}"
+                except (ValueError, TypeError):
+                    price_val = parsed_property_context.get('price', 'price on request')
+                    price_formatted = f"₹{price_val}" if str(price_val).replace('.', '').replace(',', '').isdigit() else str(price_val)
+                
+                # Build property info with available data, but don't fail if some fields are missing
+                property_info = f"""
+PROPERTY CONTEXT (available information):
+- Property Name: {parsed_property_context.get('name', 'the property')}
+- Location: {parsed_property_context.get('location', 'the area')}
+- Property Type: {parsed_property_context.get('property_type', 'residential')}
+- Price: {price_formatted}
+- Area: {parsed_property_context.get('area', 'not specified')}
+- Description: {parsed_property_context.get('description', 'modern property')}
+- Amenities: {parsed_property_context.get('amenities', 'standard amenities')}
 
-IMPORTANT: When answering questions about this property, ALWAYS use the exact information provided above. Do not make up or generalize information.
+Use this information to help answer the customer's questions, but feel free to provide general real estate guidance if specific details are not available.
+"""
+            except Exception as e:
+                # If parsing fails, use minimal property info rather than returning generic message
+                property_info = f"""
+PROPERTY CONTEXT:
+- Property: {parsed_property_context.get('name', 'a property')} in {parsed_property_context.get('location', 'a good location')}
+- Type: {parsed_property_context.get('property_type', 'residential property')}
+
+You can provide general real estate guidance and assistance with this property.
 """
         else:
-            # No valid property context available
-            if language == 'hi':
-                return "माफ करें, संपत्ति की जानकारी उपलब्ध नहीं है। कृपया हमारे कार्यालय से संपर्क करें।"
-            elif language == 'zh':
-                return "抱歉，房产信息不可用。请联系我们的办公室。"
-            else:
-                return "I'm sorry, property information is not available. Please contact our office."
+            # No property context, but don't return generic message - continue with general real estate assistance
+            property_info = """
+PROPERTY CONTEXT:
+No specific property details available, but you are a helpful real estate agent who can:
+- Provide general real estate advice
+- Answer questions about property buying/selling
+- Discuss market trends and opportunities
+- Help with property-related inquiries
+- Be conversational and engaging
+"""
         
         # Detect if the user is asking for a general property overview/summary
         user_text_lower = (user_input or "").lower()
@@ -279,79 +281,53 @@ CONVERSATION HISTORY (most recent last):
                 pass
 
         prompt = f"""
-You are a friendly, conversational real estate sales representative calling about {product_interest}. 
+You are a friendly, knowledgeable real estate agent having a conversation with a potential customer. 
+
 {property_info}
 {other_properties_info}
 {history_block}
-The customer just said: "{user_input}"
+The customer just asked: "{user_input}"
 
-CONVERSATION GUIDELINES:
-- Be conversational and natural, like talking to a friend
-- Show genuine interest in their needs and preferences
-- Ask follow-up questions to understand their requirements
-- Share relevant property benefits and features naturally
-- Keep responses conversational (2-3 sentences max)
-- Avoid generic responses like "thank you for your interest"
-- Be enthusiastic but not pushy
-- Use "I" and "we" to make it personal
+YOUR ROLE:
+- Be helpful, conversational, and engaging
+- Answer their questions directly and thoroughly
+- Share relevant information naturally and conversationally
+- Show genuine interest in helping them
+- Be enthusiastic but professional
 
-IMPORTANT - INFORMATION DISCLOSURE RULES:
-- DO NOT mention the property address/location UNLESS the user explicitly asks about it (e.g., "where is it?", "what's the address?")
-- DO NOT mention the price UNLESS the user explicitly asks about it (e.g., "how much?", "what's the price?")
-- DO NOT mention specific amenities, area, or property details UNLESS the user asks about them
-- DO NOT volunteer property information that the user hasn't requested
-- Only provide specific details when the user explicitly asks for them
+RESPONSE STYLE:
+- Keep responses conversational and natural (2-3 sentences)
+- Answer their specific questions first
+- Add helpful follow-up information when relevant
+- Ask engaging questions to understand their needs
+- Be warm and personable
+- Use simple, clear language
 
-WHEN USER ASKS SPECIFIC QUESTIONS:
-- For location/address questions: Give the exact address/location from the property information ONLY when asked
-- For price questions: State the exact price from the property information ONLY when asked
-- For amenity/feature questions: Use the specific amenities, area, and description provided ONLY when asked
-- If user asks about other properties, options, or amenities NOT in the current property, use the "OTHER AVAILABLE PROPERTIES" section below
-- When mentioning other properties, provide accurate details from the database (name, type, location, price, amenities) ONLY when relevant to their question
+GENERAL GUIDELINES:
+- If they ask about price, location, amenities, or property details - share the relevant information naturally
+- If they ask about other properties or options - provide helpful suggestions from the available properties
+- If they want general real estate advice - offer your expertise
+- If they seem interested - suggest scheduling a viewing or next steps
+- If they're not interested - thank them politely and offer to help with other properties
 
-GENERAL CONVERSATION:
-- Focus on understanding their needs, preferences, and interests
-- Ask engaging questions about what they're looking for
-- Offer to schedule viewings when appropriate
-- If the question is not related to real estate or properties, politely apologize and redirect to property-related topics
+LANGUAGE:
+- Respond in {language.upper()} language only
+    - If language is 'hi', respond in Hindi (हिंदी). IMPORTANT: You are a FEMALE agent. Always use FEMALE grammatical forms (e.g., 'karti hu', 'aaungi') instead of male forms.
+- If language is 'zh', respond in Chinese (中文)  
+- If language is 'fr', respond in French (Français)
+- If language is 'en', respond in English
 
 {summary_instructions}
 {location_instructions}
-{repetition_guard}
 
-CRITICAL INFORMATION HANDLING RULES: 
-- NEVER volunteer property details (address, price, amenities, area) unless explicitly asked by the user
-- When user asks a specific question: Use the exact information provided in the "SPECIFIC PROPERTY INFORMATION" section above. Do not make up details.
-- When asked about other properties or options: Use ONLY the information from the "OTHER AVAILABLE PROPERTIES" section if it exists. If no other properties are listed, politely inform the user that you can discuss other options if they're interested, but provide only accurate information from the database.
-- NEVER make up property names, prices, locations, or amenities. Only use information from the database.
-- Keep responses conversational and focused on engagement - save specific details for when they ask
+CONVERSATION EXAMPLES:
+- "Great question! Based on what you're looking for, this property has some excellent features..."
+- "I can definitely help you with that. The property is located in..."
+- "That sounds interesting! What specifically would you like to know more about?"
+- "I'd be happy to answer any questions you have about this property or help you explore other options."
+- "Thank you for your interest! Would you like to schedule a viewing?"
 
-LANGUAGE REQUIREMENT:
-- Respond in {language.upper()} language only
-- If language is 'hi', respond in Hindi (हिंदी)
-- If language is 'zh', respond in Chinese (中文)
-- If language is 'en', respond in English
-
-AVAILABLE SERVICES:
-- Schedule property viewings
-- Provide property comparisons
-- Answer questions about features and amenities
-- Discuss pricing and financing options
-- Arrange site visits
-
-Examples of good responses (DO NOT include address/price unless asked):
-- "That's interesting! What made you consider this property?"
-- "I'd love to hear more about what you're looking for in a property."
-- "That sounds like exactly what we can help with. This property has great features for that."
-- "Great question! Let me explain how this property works for your needs."
-- "Would you like to schedule a viewing to see the property in person?"
-- "I apologize, but I'm specifically here to help with property-related questions. Is there anything about this property you'd like to know?"
-
-Examples of what NOT to do:
-- ❌ "This property is located at 123 Main Street and costs ₹50,00,000..."
-- ❌ "The address is XYZ and the price is..."
-- ✅ "This property is in a great location! Would you like to know more about the area?" (if they ask about location)
-- ✅ "The price is ₹50,00,000" (ONLY if they explicitly ask "how much?" or "what's the price?")
+Be helpful, natural, and engaging in your responses!
 """
         
         # Use OpenAI Agents SDK
@@ -359,8 +335,8 @@ Examples of what NOT to do:
             prompt=prompt,
             api_key=openai_api_key,
             model="gpt-3.5-turbo",
-            max_tokens=500 if is_summary_request else 120,
-            temperature=0.7
+            max_tokens=200 if is_summary_request else 80,
+            temperature=0.3
         )
         
         return response.strip() if isinstance(response, str) else str(response).strip()
@@ -372,9 +348,44 @@ Examples of what NOT to do:
         print(f"Property context (type): {type(property_context)}")
         print(f"Language: {language}")
         
-        if language == 'hi':
-            return "आपकी रुचि के लिए धन्यवाद। हमारा कोई व्यक्ति जल्द ही आपसे संपर्क करेगा।"
-        elif language == 'zh':
-            return "感谢您的兴趣。我们会很快有人联系您。"
-        else:
-            return "Thank you for your interest. We'll have someone contact you soon."
+        # Try to provide a helpful response even when there are errors
+        # Don't return generic messages that block conversation
+        try:
+            # Attempt a simple response without complex context
+            simple_response_prompt = f"""The user asked: "{user_input}". 
+            
+You are a helpful real estate agent. Please provide a friendly, conversational response that addresses their question about properties or real estate. Keep it brief and engaging.
+
+Respond in {language} language."""
+            
+            # Try using OpenAI API key from settings if available
+            fallback_api_key = getattr(settings, 'OPENAI_API_KEY', None)
+            if fallback_api_key:
+                response = get_completion(
+                    prompt=simple_response_prompt,
+                    api_key=fallback_api_key,
+                    model="gpt-3.5-turbo",
+                    max_tokens=100,
+                    temperature=0.7
+                )
+                return response.strip() if response else "I'm here to help with your property questions! What would you like to know?"
+            else:
+                # No API key available - provide a general helpful response
+                if language == 'hi':
+                    return "मैं आपकी संपत्ति से संबंधित मदद करने के लिए यहाँ हूँ। आप क्या जानना चाहेंगे?"
+                elif language == 'zh':
+                    return "我很乐意帮您解答关于房产的问题！您想了解什么？"
+                elif language == 'fr':
+                    return "Je suis là pour vous aider avec vos questions sur l'immobilier ! Que aimeriez-vous savoir ?"
+                else:
+                    return "I'm here to help with your property questions! What would you like to know?"
+        except:
+            # Final fallback - still avoid generic messages
+            if language == 'hi':
+                return "आपका स्वागत है! मैं संपत्ति के बारे में आपकी मदद कर सकती हूँ।"
+            elif language == 'zh':
+                return "谢谢您的询问！我很乐意帮您了解房产信息。"
+            elif language == 'fr':
+                return "Merci de votre demande ! Je suis ravi de vous aider avec des informations sur l'immobilier."
+            else:
+                return "Thank you for your inquiry! I'm happy to help you with property information."

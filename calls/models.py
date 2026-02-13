@@ -91,6 +91,7 @@ class BotSettings(models.Model):
         ('en', 'English'),
         ('hi', 'Hindi'),
         ('zh', 'Chinese'),
+        ('fr', 'French'),
     ]
     
     VOICE_CHOICES = [
@@ -113,7 +114,9 @@ class BotSettings(models.Model):
         ('Google.en-US-Wavenet-J', 'Google Wavenet J - English Male (Energetic, engaging)'),
         # Other languages
         ('Polly.Zhiyu-Neural', 'Zhiyu (Neural) - Chinese Female'),
-        ('Polly.Kajal-Neural', 'Kajal (Neural) - Hindi Female'),
+        ('Polly.Kajal-Neural', 'Kajal (Neural) - Hindi Female (Deeper)'),
+        ('Polly.Aditi-Neural', 'Aditi (Neural) - Hindi Female (Lighter)'),
+        ('Polly.Lea-Neural', 'Lea (Neural) - French Female'),
     ]
     
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='bot_settings')
@@ -133,12 +136,16 @@ class BotSettings(models.Model):
         help_text="Greeting message in English. Supports {name} and {company_name} placeholders"
     )
     greeting_hindi = models.TextField(
-        default="नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रहा हूं। आज मैं आपकी कैसे मदद कर सकता हूं?",
+        default="नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रही हूं। आज मैं आपकी कैसे मदद कर सकती हूं?",
         help_text="Greeting message in Hindi. Supports {name} and {company_name} placeholders"
     )
     greeting_chinese = models.TextField(
         default="你好！{name} 我是从{company_name}打来的电话。今天我能为您做些什么？",
         help_text="Greeting message in Chinese. Supports {name} and {company_name} placeholders"
+    )
+    greeting_french = models.TextField(
+        default="Bonjour! {name} Je vous appelle de la part de {company_name}. Comment puis-je vous aider aujourd'hui ?",
+        help_text="Greeting message in French. Supports {name} and {company_name} placeholders"
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

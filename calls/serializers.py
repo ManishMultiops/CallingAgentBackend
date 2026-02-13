@@ -29,7 +29,7 @@ class BotSettingsSerializer(serializers.ModelSerializer):
         model = BotSettings
         fields = [
             'bot_voice',
-            'greeting_message', 'greeting_english', 'greeting_hindi', 'greeting_chinese',
+            'greeting_message', 'greeting_english', 'greeting_hindi', 'greeting_chinese', 'greeting_french',
             'twilio_account_sid', 'twilio_auth_token', 'twilio_phone_number',
             'openai_api_key'
         ]

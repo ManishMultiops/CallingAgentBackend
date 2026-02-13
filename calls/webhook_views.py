@@ -9,6 +9,7 @@ from twilio.twiml.messaging_response import MessagingResponse
 import json
 from .models import Call, BotSettings
 from .tasks import process_call_recording
+from .realtime_pipeline import get_stream_url
 
 # Voice configuration using Amazon Polly Neural Voices for natural human-like speech
 BOT_VOICE = getattr(settings, 'TWILIO_BOT_VOICE', 'Polly.Joanna-Neural')
@@ -29,20 +30,22 @@ def get_user_bot_settings(user, language='en'):
 
         voice_mapping = {
             'en': resolve_en_voice(getattr(bot_settings, 'bot_voice', None)),
-            'hi': 'Polly.Kajal-Neural', 
-            'zh': 'Polly.Zhiyu-Neural'
+            'hi': 'Polly.Aditi-Neural', 
+            'zh': 'Polly.Zhiyu-Neural',
+            'fr': 'Polly.Lea-Neural'
         }
         
         # Get language-specific greeting
         greeting_mapping = {
             'en': bot_settings.greeting_english,
             'hi': bot_settings.greeting_hindi,
-            'zh': bot_settings.greeting_chinese
+            'zh': bot_settings.greeting_chinese,
+            'fr': bot_settings.greeting_french
         }
         
         return {
             'bot_voice': voice_mapping.get(language, 'Polly.Matthew-Neural'),
-            'greeting_message': greeting_mapping.get(language, bot_settings.greeting_english)
+            'greeting_message': greeting_mapping.get(language) or bot_settings.greeting_english
         }
     except BotSettings.DoesNotExist:
         # Return default settings if user doesn't have custom settings
@@ -51,14 +54,16 @@ def get_user_bot_settings(user, language='en'):
         # Default greeting templates by language (with placeholders)
         default_greetings = {
             'en': "Hello! {name} I'm calling from {company_name}. How can I help you today?",
-            'hi': "नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रहा हूं। आज मैं आपकी कैसे मदद कर सकता हूं?",
-            'zh': "你好！{name} 我是从{company_name}打来的电话。今天我能为您做些什么？"
+            'hi': "नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रही हूं। आज मैं आपकी कैसे मदद कर सकती हूं?",
+            'zh': "你好！{name} 我是从{company_name}打来的电话。今天我能为您做些什么？",
+            'fr': "Bonjour! {name} Je vous appelle de la part de {company_name}. Comment puis-je vous aider aujourd'hui ?"
         }
         
         voice_mapping = {
             'en': 'Polly.Matthew-Neural',  # fallback when no user settings exist
-            'hi': 'Polly.Kajal-Neural',
-            'zh': 'Polly.Zhiyu-Neural'
+            'hi': 'Polly.Aditi-Neural',
+            'zh': 'Polly.Zhiyu-Neural',
+            'fr': 'Polly.Lea-Neural'
         }
         
         return {
@@ -114,42 +119,50 @@ def get_language_specific_message(message_key, language='en'):
         'follow_up': {
             'en': "What would you like to know about this? I'm here to help!",
             'hi': "इसके बारे में आप क्या जानना चाहते हैं? मैं आपकी मदद के लिए यहाँ हूँ!",
-            'zh': "您想了解什么？我在这里为您提供帮助！"
+            'zh': "您想了解什么？我在这里为您提供帮助！",
+            'fr': "Que aimeriez-vous savoir à ce sujet ? Je suis là pour vous aider !"
         },
         'no_input': {
             'en': "I didn't hear anything. Let me try again.",
             'hi': "मैंने कुछ नहीं सुना। मुझे फिर से कोशिश करने दें।",
-            'zh': "我没有听到任何声音。让我再试一次。"
+            'zh': "我没有听到任何声音。让我再试一次。",
+            'fr': "Je n'ai rien entendu. Laissez-moi réessayer."
         },
         'anything_else': {
             'en': "Is there anything else you'd like to know?",
             'hi': "क्या आप कुछ और जानना चाहते हैं?",
-            'zh': "您还想了解其他什么吗？"
+            'zh': "您还想了解其他什么吗？",
+            'fr': "Y a-t-il autre chose que vous aimeriez savoir ?"
         },
         'thank_you': {
             'en': "Thank you for your time. Have a great day!",
             'hi': "आपके समय के लिए धन्यवाद। आपका दिन शुभ हो!",
-            'zh': "感谢您的时间。祝您有美好的一天！"
+            'zh': "感谢您的时间。祝您有美好的一天！",
+            'fr': "Merci de votre temps. Passez une excellente journée !"
         },
         'error': {
             'en': "Sorry, there was an error.",
             'hi': "क्षमा करें, एक त्रुटि हुई।",
-            'zh': "抱歉，出现了错误。"
+            'zh': "抱歉，出现了错误。",
+            'fr': "Désolé, une erreur s'est produite."
         },
         'listening': {
             'en': "I'm listening.",
             'hi': "मैं सुन रहा हूं।",
-            'zh': "我在听。"
+            'zh': "我在听。",
+            'fr': "J'écoute."
         },
         'listening_go_ahead': {
             'en': "I'm listening. Please go ahead.",
             'hi': "मैं सुन रहा हूं। कृपया आगे बढ़ें।",
-            'zh': "我在听。请继续。"
+            'zh': "我在听。请继续。",
+            'fr': "J'écoute. Je vous en prie, continuez."
         },
         'please_go_ahead': {
             'en': "Please go ahead.",
             'hi': "कृपया आगे बढ़ें।",
-            'zh': "请继续。"
+            'zh': "请继续。",
+            'fr': "Je vous en prie, continuez."
         }
     }
     
@@ -167,6 +180,8 @@ def say_with_voice(response_or_gather, text, voice=None):
         return response_or_gather.say(text, voice=voice_to_use, language='en-US')
     elif voice_to_use == 'Polly.Zhiyu-Neural':
         return response_or_gather.say(text, voice=voice_to_use, language='zh-CN')
+    elif voice_to_use == 'Polly.Lea-Neural':
+        return response_or_gather.say(text, voice=voice_to_use, language='fr-FR')
     else:
         # Default English, including Google Wavenet voices
         return response_or_gather.say(text, voice=voice_to_use, language='en-US')
@@ -178,7 +193,8 @@ def create_gather_with_language(language='en', call_id=None, timeout=8):
     language_mapping = {
         'en': 'en-US',
         'hi': 'hi-IN',  # Hindi speech recognition
-        'zh': 'zh-CN'   # Chinese speech recognition
+        'zh': 'zh-CN',  # Chinese speech recognition
+        'fr': 'fr-FR'   # French speech recognition
     }
     
     twilio_language = language_mapping.get(language, 'en-US')
@@ -220,17 +236,42 @@ def twiml_webhook(request, call_id):
         # Create TwiML response
         response = VoiceResponse()
         
+        # Check if realtime is enabled - if so, skip Twilio greeting (realtime API will handle it)
+        if getattr(settings, 'ENABLE_REALTIME_CALLS', False):
+            try:
+                stream_url = get_stream_url(call_id)
+            except Exception as stream_error:
+                print(f"Realtime stream URL error: {stream_error}")
+                stream_url = None
+
+            if stream_url:
+                connect = response.connect()
+                # For <Connect><Stream>, use 'inbound_track' (bidirectional='true' handles bidirectional streaming)
+                # 'both_tracks' is only valid for <Start> verb, not <Connect>
+                connect.stream(
+                    url=stream_url,
+                    track='inbound_track',
+                    bidirectional='true'
+                )
+                twiml_str = str(response)
+                print(f"Generated Realtime TwiML: {twiml_str}")
+                print("Realtime mode: Skipping Twilio greeting (realtime API will handle it)")
+                return create_twiml_response(twiml_str)
+
+        # Non-realtime path: Add Twilio greeting before Gather
         # Generate personalized greeting using user's custom greeting template
         greeting = generate_personalized_greeting(
             lead.name,
             call.property_context,
             bot_settings['greeting_message'],
-            company_name=call.user.company_name or "our company"
+            company_name=call.user.company_name or "our company",
+            language=lead_language
         )
         print(f"Generated greeting: {greeting}")
         print(f"Lead name: {lead.name}")
         print(f"Company name: {call.user.company_name}")
         print(f"Template used: {bot_settings['greeting_message']}")
+        print(f"Language: {lead_language}")
         
         # Start with a greeting using user's configured voice
         try:
@@ -240,7 +281,7 @@ def twiml_webhook(request, call_id):
             print(f"Error adding greeting: {e}")
             # Fallback to English voice
             say_with_voice(response, greeting, 'Polly.Joanna-Neural')
-        
+
         # Gather user input with interruption handling and language support
         gather = create_gather_with_language(lead_language, call_id, timeout=8)
         follow_up_message = get_language_specific_message('follow_up', lead_language)
@@ -718,7 +759,7 @@ def analyze_call_outcome(call, lead):
         return 'pending'  # Default to pending if analysis fails
 
 
-def generate_personalized_greeting(lead_name, property_context=None, custom_greeting=None, company_name=None):
+def generate_personalized_greeting(lead_name, property_context=None, custom_greeting=None, company_name=None, language='en'):
     """Generate a personalized greeting message"""
     try:
         print(f"generate_personalized_greeting called with:")
@@ -741,20 +782,41 @@ def generate_personalized_greeting(lead_name, property_context=None, custom_gree
             print(f"  Final greeting after replacements: {greeting}")
             return greeting
         
-        # Default greeting logic
+        # Default greeting templates by language
+        default_templates = {
+            'en': {
+                'with_prop': "Hi {name}, I am Shyara, your Real Estate assistant. I'm calling about the {property} in {location}. It's a beautiful {type} that I think you'll love. I'd love to tell you more about it and answer any questions you might have.",
+                'without_prop': "Hi {name}, I am Shyara, your Real Estate assistant. I'm calling to discuss some amazing property opportunities that might interest you. I'd love to hear what you're looking for and help you find the perfect property."
+            },
+            'hi': {
+                'with_prop': "नमस्ते {name}, मैं श्यारा हूँ, आपकी रियल एस्टेट सहायक। मैं {location} में {property} के बारे में कॉल कर रही हूँ। यह एक सुंदर {type} है जो मुझे लगता है कि आपको पसंद आएगा।",
+                'without_prop': "नमस्ते {name}, मैं श्यारा हूँ, आपकी रियल एस्टेट सहायक। मैं कुछ अद्भुत संपत्तियों के अवसरों पर चर्चा करने के लिए कॉल कर रही हूँ जो आपकी रुचि के हो सकते हैं।"
+            },
+            'zh': {
+                'with_prop': "您好 {name}，我是 Shyara，您的房地产助手。我打电话是想向您介绍 {location} 的 {property}。这是一个非常漂亮的 {type}，我想您会喜欢的。",
+                'without_prop': "您好 {name}，我是 Shyara，您的房地产助手。我打电话是想讨论一些您可能感兴趣的绝佳房产机会。"
+            },
+            'fr': {
+                'with_prop': "Bonjour {name}, je suis Shyara, votre assistante immobilière. Je vous appelle au sujet de la propriété {property} à {location}. C'est une magnifique {type} qui, je pense, vous plaira énormément. Je serais ravie de vous en dire plus et de répondre à vos questions.",
+                'without_prop': "Bonjour {name}, je suis Shyara, votre assistante immobilière. Je vous appelle pour discuter de superbes opportunités immobilières qui pourraient vous intéresser. J'aimerais savoir ce que vous recherchez et vous aider à trouver la propriété idéale."
+            }
+        }
+        
+        lang_templates = default_templates.get(language, default_templates['en'])
+        
         if property_context and isinstance(property_context, dict):
             property_name = property_context.get('name', 'this property')
             location = property_context.get('location', 'the area')
             property_type = property_context.get('property_type', 'property')
             
-            greeting = f"Hi {lead_name}, I am Shyara, your Real Estate assistant. "
-            greeting += f"I'm calling about the {property_name} in {location}. "
-            greeting += f"It's a beautiful {property_type} that I think you'll love. "
-            greeting += "I'd love to tell you more about it and answer any questions you might have."
+            greeting = lang_templates['with_prop'].format(
+                name=lead_name,
+                property=property_name,
+                location=location,
+                type=property_type
+            )
         else:
-            greeting = f"Hi {lead_name}, I am Shyara, your Real Estate assistant. "
-            greeting += "I'm calling to discuss some amazing property opportunities that might interest you. "
-            greeting += "I'd love to hear what you're looking for and help you find the perfect property."
+            greeting = lang_templates['without_prop'].format(name=lead_name)
         
         return greeting
         

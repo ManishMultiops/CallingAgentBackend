@@ -20,3 +20,7 @@ python3 manage.py migrate
 echo "🚀 Starting Django development server on port 8080..."
 python3 manage.py runserver 8080
 
+
+
+
+

@@ -17,27 +17,24 @@ def schedule_callback(original_lead, scheduled_time, property_context=None):
             print("Error: scheduled_time is None in schedule_callback")
             return None
             
-        # Create new lead for callback
-        callback_lead = Lead.objects.create(
-            name=original_lead.name,
-            phone_number=original_lead.phone_number,
-            product_interested=original_lead.product_interested,
-            property=original_lead.property,
-            status='pending',
-            user=original_lead.user,
-            callback_scheduled_at=scheduled_time,
-            original_lead=original_lead,
-            notes=f"Callback scheduled for {scheduled_time.strftime('%A, %B %d at %I:%M %p')}. Original call ID: {original_lead.id}"
-        )
+        # Update original lead directly instead of creating a new one
+        # This prevents duplicate leads in the system
         
-        # Update original lead status and callback time
-        original_lead.status = 'callback_scheduled'
         original_lead.callback_scheduled_at = scheduled_time
+        original_lead.status = 'callback_scheduled'
+        
+        # Append to notes
+        new_note = f"Callback scheduled for {scheduled_time.strftime('%A, %B %d at %I:%M %p')}."
+        if original_lead.notes:
+            original_lead.notes = original_lead.notes + "\n" + new_note
+        else:
+            original_lead.notes = new_note
+            
         original_lead.save()
         
-        print(f"Callback scheduled: New lead {callback_lead.id} for {scheduled_time}")
+        print(f"Callback scheduled: Updated lead {original_lead.id} for {scheduled_time}")
         
-        return callback_lead
+        return original_lead
         
     except Exception as e:
         print(f"Error scheduling callback: {e}")

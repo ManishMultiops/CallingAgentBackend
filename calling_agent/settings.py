@@ -59,6 +59,19 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
+# CSRF Exemptions for WebSocket routes
+CSRF_TRUSTED_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000", 
+    "https://*.ngrok-free.app",
+    "https://*.ngrok.io",
+]
+
+# Exempt WebSocket routes from CSRF
+CSRF_EXEMPT_URLS = [
+    r'^api/calls/realtime/',
+]
+
 # Add WhiteNoise middleware only if available (for Railway/production)
 try:
     import whitenoise
@@ -198,6 +211,7 @@ ALLOWED_FRONTEND_URLS = os.environ.get('ALLOWED_FRONTEND_URLS', '')
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3030",
     "http://127.0.0.1:3030",
+    "http://192.168.1.13:3030",
 ]
 
 # Add Railway frontend URL if available
@@ -238,13 +252,37 @@ else:
 
 # OpenAI Configuration
 OPENAI_API_KEY = config('OPENAI_API_KEY', default='')
+OPENAI_REALTIME_MODEL = config('OPENAI_REALTIME_MODEL', default='gpt-4o-realtime-preview-2024-12-17')
+OPENAI_REALTIME_VOICE = config('OPENAI_REALTIME_VOICE', default='verse')
+ENABLE_REALTIME_CALLS = config('ENABLE_REALTIME_CALLS', default=True, cast=bool)
+REALTIME_STREAM_URL = config('REALTIME_STREAM_URL', default='')
+USE_LOCAL_AUDIO = config('USE_LOCAL_AUDIO', default=False, cast=bool)
+# Realtime audio buffering optimization settings
+# Improved thresholds for better response quality and reduced false positives
+REALTIME_COMMIT_THRESHOLD_SECONDS = config('REALTIME_COMMIT_THRESHOLD_SECONDS', default=0.5, cast=float)  # Increased from 0.3s for better phrase completion
+REALTIME_SILENCE_FLUSH_SECONDS = config('REALTIME_SILENCE_FLUSH_SECONDS', default=0.4, cast=float)  # Increased from 0.2s to reduce false positives
+REALTIME_MIN_SPEECH_DURATION = config('REALTIME_MIN_SPEECH_DURATION', default=1.5, cast=float)  # Minimum speech duration before processing
+REALTIME_CONNECTION_TIMEOUT = config('REALTIME_CONNECTION_TIMEOUT', default=30, cast=int)  # WebSocket connection timeout
+REALTIME_RETRY_ATTEMPTS = config('REALTIME_RETRY_ATTEMPTS', default=3, cast=int)  # Retry count for failed connections
+REALTIME_RETRY_DELAY = config('REALTIME_RETRY_DELAY', default=2.0, cast=float)  # Retry delay in seconds
+ENABLE_REALTIME_FALLBACK = config('ENABLE_REALTIME_FALLBACK', default=True, cast=bool)  # Enable fallback to non-realtime mode
+TERMINATION_MIN_CONVERSATION_LENGTH = config('TERMINATION_MIN_CONVERSATION_LENGTH', default=30, cast=int)  # Minimum conversation length before allowing termination (seconds)
+# Whisper transcription settings
+USE_WHISPER_TRANSCRIPTION = config('USE_WHISPER_TRANSCRIPTION', default=False, cast=bool)  # Enable/disable Whisper (if False, uses OpenAI Realtime built-in transcription)
+WHISPER_MIN_AUDIO_DURATION = config('WHISPER_MIN_AUDIO_DURATION', default=1.5, cast=float)  # Minimum audio duration for Whisper transcription
+WHISPER_MAX_FREQUENCY = config('WHISPER_MAX_FREQUENCY', default=5.0, cast=float)  # Maximum transcriptions per minute
+ENABLE_WHISPER_NORMALIZATION = config('ENABLE_WHISPER_NORMALIZATION', default=True, cast=bool)  # Enable/disable Whisper text normalization
+# Question confidence validation settings
+QUESTION_CONFIDENCE_THRESHOLD = config('QUESTION_CONFIDENCE_THRESHOLD', default=0.3, cast=float)  # Minimum confidence (0.3 = 30%) required to answer question (lowered to allow more responses)
+ENABLE_QUESTION_VALIDATION = config('ENABLE_QUESTION_VALIDATION', default=True, cast=bool)  # Enable question relevance validation
+QUESTION_VALIDATION_DEBUG = config('QUESTION_VALIDATION_DEBUG', default=True, cast=bool)  # Enable detailed debug logging
 
 # Twilio Bot Voice Configuration - Using default Twilio voice
 # Removed custom voice configuration to use Twilio's default voice
 
-# Celery Configuration
-CELERY_BROKER_URL = 'redis://localhost:6379/0'
-CELERY_RESULT_BACKEND = 'redis://localhost:6379/0'
+# Celery Configuration (use env in prod; default to local Redis for dev)
+CELERY_BROKER_URL = config('CELERY_BROKER_URL', default='redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = config('CELERY_RESULT_BACKEND', default='redis://localhost:6379/0')
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'

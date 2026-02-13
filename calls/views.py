@@ -30,9 +30,23 @@ class CallViewSet(viewsets.ModelViewSet):
             return Response({'error': 'lead_id is required'}, status=status.HTTP_400_BAD_REQUEST)
         
         try:
-            lead = Lead.objects.get(id=lead_id, user=request.user)
+            lead = Lead.objects.select_related('property').get(id=lead_id, user=request.user)
         except Lead.DoesNotExist:
             return Response({'error': 'Lead not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        # If property_context not provided, extract from lead.property (selected property)
+        if not property_context and lead.property:
+            import json
+            property_obj = lead.property
+            property_context = json.dumps({
+                'name': property_obj.name,
+                'location': property_obj.location or '',
+                'property_type': property_obj.property_type or '',
+                'price': str(property_obj.price) if property_obj.price else '',
+                'area': property_obj.area or '',
+                'description': property_obj.description or '',
+                'amenities': property_obj.amenities or ''
+            })
         
         # Create call record
         call = Call.objects.create(
@@ -44,13 +58,36 @@ class CallViewSet(viewsets.ModelViewSet):
         
         # Start the call directly (without Celery)
         from .tasks import initiate_call_task
+        import logging
+        logger = logging.getLogger(__name__)
+        
         try:
+            logger.info(f"Attempting to initiate call {call.id} for lead {lead.name} ({lead.phone_number})")
             result = initiate_call_task(call.id)
-            print(f"Call initiation result: {result}")
+            logger.info(f"Call initiation result: {result}")
+            
+            # Check if call failed
+            if result and "failed" in result.lower():
+                logger.error(f"Call initiation failed: {result}")
+                call.refresh_from_db()
+                return Response({
+                    'error': result,
+                    'call_id': call.id,
+                    'status': call.status
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            
+            # Refresh call to get updated status
+            call.refresh_from_db()
+            logger.info(f"Call {call.id} status after initiation: {call.status}, Twilio SID: {call.twilio_call_sid}")
+            
         except Exception as e:
-            print(f"Error initiating call: {e}")
+            logger.exception(f"Exception initiating call {call.id}: {e}")
             call.status = 'failed'
             call.save()
+            return Response({
+                'error': f'Failed to initiate call: {str(e)}',
+                'call_id': call.id
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
         serializer = self.get_serializer(call)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -300,6 +337,19 @@ class BotSettingsViewSet(viewsets.ModelViewSet):
         settings = self.get_object()
         serializer = self.get_serializer(settings)
         return Response(serializer.data)
+
+    def create(self, request, *args, **kwargs):
+        """Upsert the current user's bot settings via POST to the collection URL.
+        This avoids requiring the client to know the settings object's PK.
+        """
+        if not request.user.is_authenticated:
+            return Response({'error': 'Authentication required'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        settings = self.get_object()
+        serializer = self.get_serializer(settings, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class VisitAppointmentViewSet(viewsets.ReadOnlyModelViewSet):

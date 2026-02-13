@@ -17,7 +17,18 @@ python3 manage.py migrate --noinput
 echo "📁 Collecting static files..."
 python3 manage.py collectstatic --noinput
 
-# Start Gunicorn
+# Start Gunicorn with Uvicorn workers (ASGI)
 PORT=${PORT:-8000}
-echo "🚀 Starting Gunicorn on port $PORT..."
-gunicorn calling_agent.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120 --access-logfile - --error-logfile -
+echo "🚀 Starting Uvicorn (via Gunicorn) on port $PORT..."
+# Key changes: 
+# 1. Use calling_agent.asgi:application (not wsgi)
+# 2. Use uvicorn.workers.UvicornWorker class
+# 3. Removed --threads (not used with Uvicorn workers)
+gunicorn calling_agent.asgi:application \
+  --worker-class uvicorn.workers.UvicornWorker \
+  --bind 0.0.0.0:$PORT \
+  --workers 3 \
+  --timeout 120 \
+  --keep-alive 20 \
+  --access-logfile - \
+  --error-logfile -

@@ -18,7 +18,11 @@ def detect_callback_request(user_input):
                 'call me back', 'call back', 'call me tomorrow', 'call me later',
                 'schedule a call', 'callback', 'call me at', 'call me on',
                 'ring me back', 'phone me back', 'get back to me', 'call again',
-                'call tomorrow', 'call later', 'schedule callback', 'arrange call'
+                'call tomorrow', 'call later', 'schedule callback', 'arrange call',
+                # French callback phrases
+                'rappelez-moi', 'rappel', 'rappeler demain', 'rappeler plus tard',
+                'planifier un appel', 'rappeler à', 'rappeler sur',
+                'me recontacter'
             ]
             user_input_lower = user_input.lower()
             return any(keyword in user_input_lower for keyword in callback_keywords)
