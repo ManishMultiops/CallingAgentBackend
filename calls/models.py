@@ -31,9 +31,10 @@ class Call(models.Model):
     ended_at = models.DateTimeField(blank=True, null=True)
     duration = models.IntegerField(default=0, help_text="Duration in seconds")
     recording_url = models.URLField(blank=True, null=True)
+    recording_file = models.FileField(upload_to='call_recordings/', blank=True, null=True)
     transcription = models.TextField(blank=True, null=True)
     call_summary = models.TextField(blank=True, null=True)
-    property_context = models.TextField(blank=True, null=True, help_text="Context about the property being discussed")
+    product_context = models.TextField(blank=True, null=True, help_text="Context about the product being discussed")
     callback_state = models.BooleanField(default=False, help_text="Whether callback is being scheduled")
     callback_scheduled_time = models.DateTimeField(blank=True, null=True, help_text="When to call back")
     conversion_status = models.CharField(max_length=20, choices=CONVERSION_STATUS_CHOICES, default='pending')
@@ -69,20 +70,25 @@ class CallAnalytics(models.Model):
         return f"Analytics for {self.user.username} - {self.date}"
 
 
-class VisitAppointment(models.Model):
-    """Scheduled property visits/appointments"""
-    lead = models.ForeignKey('data_management.Lead', on_delete=models.CASCADE, related_name='visit_appointments')
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='visit_appointments')
+class ProductDemo(models.Model):
+    """Scheduled product demos"""
+    lead = models.ForeignKey('data_management.Lead', on_delete=models.CASCADE, related_name='product_demos')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='product_demos')
     scheduled_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
     notes = models.TextField(blank=True, null=True)
     status = models.CharField(max_length=20, default='scheduled', help_text="scheduled | completed | canceled")
+    
+    # Denormalized fields for easy access by other teams
+    lead_name = models.CharField(max_length=100, blank=True, null=True)
+    lead_phone = models.CharField(max_length=20, blank=True, null=True)
+    product_title = models.CharField(max_length=200, blank=True, null=True)
 
     class Meta:
         ordering = ['-scheduled_at']
 
     def __str__(self):
-        return f"Visit for {self.lead.name} at {self.scheduled_at}"
+        return f"Demo for {self.lead_name or self.lead.name} at {self.scheduled_at}"
 
 class BotSettings(models.Model):
     """Bot configuration settings for each user"""

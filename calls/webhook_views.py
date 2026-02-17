@@ -258,11 +258,10 @@ def twiml_webhook(request, call_id):
                 print("Realtime mode: Skipping Twilio greeting (realtime API will handle it)")
                 return create_twiml_response(twiml_str)
 
-        # Non-realtime path: Add Twilio greeting before Gather
         # Generate personalized greeting using user's custom greeting template
         greeting = generate_personalized_greeting(
             lead.name,
-            call.property_context,
+            call.product_context,
             bot_settings['greeting_message'],
             company_name=call.user.company_name or "our company",
             language=lead_language
@@ -402,7 +401,7 @@ def process_speech(request, call_id):
             # Disambiguate visit/viewing vs callback; prioritize visit/viewing when both appear
             user_text_lower = speech_result.lower()
             visit_triggers = [
-                'visit', 'viewing', 'site visit', 'see the property', 'meet', 'meeting', 'appointment', 'showing', 'tour'
+                'appointment', 'meeting', 'demo', 'call', 'talk', 'learn more', 'see the product', 'meet', 'visit', 'session'
             ]
             callback_triggers = [
                 'call back', 'callback', 'call me back', 'return my call', 'call later', 'call tomorrow', 'call at'
@@ -419,68 +418,75 @@ def process_speech(request, call_id):
                 if appt_time:
                     # Mark lead as completed and note the appointment
                     lead.status = 'completed'
-                    note_line = f"Appointment scheduled for {appt_time.strftime('%A, %B %d at %I:%M %p')}"
+                    note_line = f"Demo scheduled for {appt_time.strftime('%A, %B %d at %I:%M %p')}"
                     lead.notes = (lead.notes + "\n" if lead.notes else "") + note_line
+                    lead.status = 'converted'
                     lead.save()
-                    # Mark call as converted since visit was scheduled
+                    # Mark call as converted since demo was scheduled
                     call.conversion_status = 'converted'
                     call.save()
-                    # Create appointment record
+                    # Create demo record
                     try:
-                        from .models import VisitAppointment
-                        VisitAppointment.objects.create(
+                        from .models import ProductDemo
+                        ProductDemo.objects.create(
                             lead=lead,
                             user=call.user,
                             scheduled_at=appt_time,
-                            notes=call.property_context if isinstance(call.property_context, str) else None
+                            notes=call.product_context if isinstance(call.product_context, str) else None,
+                            lead_name=lead.name,
+                            lead_phone=lead.phone_number,
+                            product_title=lead.product.title if lead.product else "General Product"
                         )
                     except Exception as e:
-                        print(f"Failed to create VisitAppointment: {e}")
+                        print(f"Failed to create ProductDemo: {e}")
                     confirmation_text = get_language_specific_message('thank_you', lead_language)
                     try:
-                        say_with_voice(response, f"Great! I have scheduled your visit for {appt_time.strftime('%A, %B %d at %I:%M %p')}. {confirmation_text}", bot_settings['bot_voice'])
+                        say_with_voice(response, f"Great! I have scheduled your product demo for {appt_time.strftime('%A, %B %d at %I:%M %p')}. {confirmation_text}", bot_settings['bot_voice'])
                     except Exception:
-                        say_with_voice(response, f"Great! I have scheduled your visit for {appt_time.strftime('%A, %B %d at %I:%M %p')}. {confirmation_text}", 'Polly.Joanna-Neural')
+                        say_with_voice(response, f"Great! I have scheduled your product demo for {appt_time.strftime('%A, %B %d at %I:%M %p')}. {confirmation_text}", 'Polly.Joanna-Neural')
                     response.hangup()
                     return create_twiml_response(str(response))
                 else:
                     # Ask for a specific time and mark state in transcription
-                    ask_time_text = "What time should I schedule the visit? You can say something like 'tomorrow at 11 AM'."
+                    ask_time_text = "What time should I schedule the demo? You can say something like 'tomorrow at 11 AM'."
                     say_with_voice(response, ask_time_text, bot_settings['bot_voice'])
                     # Continue gathering to capture the time
                     gather = create_gather_with_language(lead_language, call_id, timeout=8)
                     say_with_voice(gather, get_language_specific_message('please_go_ahead', lead_language), bot_settings['bot_voice'])
                     response.append(gather)
-                    # Mark visit time pending in transcription
-                    call.transcription += "[VISIT_TIME_PENDING]\n"
+                    # Mark demo time pending in transcription
+                    call.transcription += "[DEMO_TIME_PENDING]\n"
                     call.save()
                     return create_twiml_response(str(response))
 
-            # If we previously asked for visit time, try to parse it now
-            if call.transcription and '[VISIT_TIME_PENDING]' in call.transcription:
+            # If we previously asked for demo time, try to parse it now
+            if call.transcription and '[DEMO_TIME_PENDING]' in call.transcription:
                 from .callback_agent import extract_date_time
                 appt_time = extract_date_time(speech_result)
                 if appt_time:
-                    lead.status = 'completed'
-                    note_line = f"Appointment scheduled for {appt_time.strftime('%A, %B %d at %I:%M %p')}"
+                    lead.status = 'converted'
+                    note_line = f"Demo scheduled for {appt_time.strftime('%A, %B %d at %I:%M %p')}"
                     lead.notes = (lead.notes + "\n" if lead.notes else "") + note_line
                     lead.save()
-                    # Mark call as converted since visit was scheduled
+                    # Mark call as converted since demo was scheduled
                     call.conversion_status = 'converted'
-                    call.transcription = call.transcription.replace('[VISIT_TIME_PENDING]', '').strip() + "\n"
+                    call.transcription = call.transcription.replace('[DEMO_TIME_PENDING]', '').strip() + "\n"
                     call.save()
-                    # Create appointment record
+                    # Create demo record
                     try:
-                        from .models import VisitAppointment
-                        VisitAppointment.objects.create(
+                        from .models import ProductDemo
+                        ProductDemo.objects.create(
                             lead=lead,
                             user=call.user,
                             scheduled_at=appt_time,
-                            notes=call.property_context if isinstance(call.property_context, str) else None
+                            notes=call.product_context if isinstance(call.product_context, str) else None,
+                            lead_name=lead.name,
+                            lead_phone=lead.phone_number,
+                            product_title=lead.product.title if lead.product else "General Product"
                         )
                     except Exception as e:
-                        print(f"Failed to create VisitAppointment: {e}")
-                    say_with_voice(response, f"Perfect, your visit is set for {appt_time.strftime('%A, %B %d at %I:%M %p')}.", bot_settings['bot_voice'])
+                        print(f"Failed to create ProductDemo: {e}")
+                    say_with_voice(response, f"Perfect, your product demo is set for {appt_time.strftime('%A, %B %d at %I:%M %p')}.", bot_settings['bot_voice'])
                     response.hangup()
                     return create_twiml_response(str(response))
                 else:
@@ -494,7 +500,7 @@ def process_speech(request, call_id):
             
             if detect_call_termination(speech_result):
                 # User wants to end the call
-                termination_result = generate_termination_response(speech_result, call.property_context, lead_language)
+                termination_result = generate_termination_response(speech_result, call.product_context, lead_language)
                 ai_response = termination_result['response']
                 
                 call.transcription += f"AI: {ai_response}\n"
@@ -517,13 +523,13 @@ def process_speech(request, call_id):
                 callback_result = generate_callback_confirmation_response(
                     speech_result, 
                     call.callback_scheduled_time,
-                    call.property_context
+                    call.product_context
                 )
                 ai_response = callback_result['response']
                 
                 if callback_result.get('confirmed', False):
                     # Schedule the callback
-                    callback_lead = schedule_callback(lead, call.callback_scheduled_time, call.property_context)
+                    callback_lead = schedule_callback(lead, call.callback_scheduled_time, call.product_context)
                     if callback_lead:
                         # Update the lead's callback_scheduled_at field
                         lead.callback_scheduled_at = call.callback_scheduled_time
@@ -547,7 +553,7 @@ def process_speech(request, call_id):
                 # Check for new callback requests
                 callback_result = generate_callback_response(
                     speech_result, 
-                    call.property_context, 
+                    call.product_context, 
                     lead.product_interested
                 )
                 
@@ -573,11 +579,11 @@ def process_speech(request, call_id):
                         lead.status = 'callback_scheduled'
                         lead.save()
                 else:
-                    # Use regular property agent
-                    from .property_agent import generate_property_response_sync
-                    ai_response = generate_property_response_sync(
+                    # Use regular product agent
+                    from .product_agent import generate_product_response_sync
+                    ai_response = generate_product_response_sync(
                         speech_result, 
-                        call.property_context, 
+                        call.product_context, 
                         lead.product_interested,
                         lead_language,
                         conversation_history=call.transcription,
@@ -759,7 +765,7 @@ def analyze_call_outcome(call, lead):
         return 'pending'  # Default to pending if analysis fails
 
 
-def generate_personalized_greeting(lead_name, property_context=None, custom_greeting=None, company_name=None, language='en'):
+def generate_personalized_greeting(lead_name, product_context=None, custom_greeting=None, company_name=None, language='en'):
     """Generate a personalized greeting message"""
     try:
         print(f"generate_personalized_greeting called with:")
@@ -773,57 +779,51 @@ def generate_personalized_greeting(lead_name, property_context=None, custom_gree
             if company_name:
                 greeting = greeting.replace("{company_name}", company_name).replace("{{company_name}}", company_name)
             # Get company_name from user or context later if available; fallback handled at call site
-            # Replace property/location if present
-            if property_context and isinstance(property_context, dict):
-                property_name = property_context.get('name', 'this property')
-                location = property_context.get('location', 'the area')
-                greeting = greeting.replace("{property}", property_name).replace("{{property}}", property_name)
-                greeting = greeting.replace("{location}", location).replace("{{location}}", location)
+            # Replace product/description if present
+            if product_context and isinstance(product_context, dict):
+                product_title = product_context.get('title', 'this product')
+                greeting = greeting.replace("{product}", product_title).replace("{{product}}", product_title)
             print(f"  Final greeting after replacements: {greeting}")
             return greeting
         
         # Default greeting templates by language
         default_templates = {
             'en': {
-                'with_prop': "Hi {name}, I am Shyara, your Real Estate assistant. I'm calling about the {property} in {location}. It's a beautiful {type} that I think you'll love. I'd love to tell you more about it and answer any questions you might have.",
-                'without_prop': "Hi {name}, I am Shyara, your Real Estate assistant. I'm calling to discuss some amazing property opportunities that might interest you. I'd love to hear what you're looking for and help you find the perfect property."
+                'with_prod': "Hi {name}, I am Shyara, your AI assistant. I'm calling about the {product}. I'd love to tell you more about it and answer any questions you might have.",
+                'without_prod': "Hi {name}, I am Shyara, your AI assistant. I'm calling to discuss some amazing opportunities that might interest you."
             },
             'hi': {
-                'with_prop': "नमस्ते {name}, मैं श्यारा हूँ, आपकी रियल एस्टेट सहायक। मैं {location} में {property} के बारे में कॉल कर रही हूँ। यह एक सुंदर {type} है जो मुझे लगता है कि आपको पसंद आएगा।",
-                'without_prop': "नमस्ते {name}, मैं श्यारा हूँ, आपकी रियल एस्टेट सहायक। मैं कुछ अद्भुत संपत्तियों के अवसरों पर चर्चा करने के लिए कॉल कर रही हूँ जो आपकी रुचि के हो सकते हैं।"
+                'with_prod': "नमस्ते {name}, मैं श्यारा हूँ, आपकी एआई सहायक। मैं {product} के बारे में कॉल कर रही हूँ।",
+                'without_prod': "नमस्ते {name}, मैं श्यारा हूँ, आपकी एआई सहायक। मैं कुछ अद्भुत अवसरों पर चर्चा करने के लिए कॉल कर रही हूँ।"
             },
             'zh': {
-                'with_prop': "您好 {name}，我是 Shyara，您的房地产助手。我打电话是想向您介绍 {location} 的 {property}。这是一个非常漂亮的 {type}，我想您会喜欢的。",
-                'without_prop': "您好 {name}，我是 Shyara，您的房地产助手。我打电话是想讨论一些您可能感兴趣的绝佳房产机会。"
+                'with_prod': "您好 {name}，我是 Shyara，您的 AI 助手。我打电话是想向您介绍 {product}。",
+                'without_prod': "您好 {name}，我是 Shyara，您的 AI 助手。我打电话是想讨论一些您可能感兴趣的绝佳机会。"
             },
             'fr': {
-                'with_prop': "Bonjour {name}, je suis Shyara, votre assistante immobilière. Je vous appelle au sujet de la propriété {property} à {location}. C'est une magnifique {type} qui, je pense, vous plaira énormément. Je serais ravie de vous en dire plus et de répondre à vos questions.",
-                'without_prop': "Bonjour {name}, je suis Shyara, votre assistante immobilière. Je vous appelle pour discuter de superbes opportunités immobilières qui pourraient vous intéresser. J'aimerais savoir ce que vous recherchez et vous aider à trouver la propriété idéale."
+                'with_prod': "Bonjour {name}, je suis Shyara, votre assistante AI. Je vous appelle au sujet de {product}.",
+                'without_prod': "Bonjour {name}, je suis Shyara, votre assistante AI. Je vous appelle pour discuter de superbes opportunités qui pourraient vous intéresser."
             }
         }
         
         lang_templates = default_templates.get(language, default_templates['en'])
         
-        if property_context and isinstance(property_context, dict):
-            property_name = property_context.get('name', 'this property')
-            location = property_context.get('location', 'the area')
-            property_type = property_context.get('property_type', 'property')
+        if product_context and isinstance(product_context, dict):
+            product_title = product_context.get('title', 'this product')
             
-            greeting = lang_templates['with_prop'].format(
+            greeting = lang_templates['with_prod'].format(
                 name=lead_name,
-                property=property_name,
-                location=location,
-                type=property_type
+                product=product_title
             )
         else:
-            greeting = lang_templates['without_prop'].format(name=lead_name)
+            greeting = lang_templates['without_prod'].format(name=lead_name)
         
         return greeting
         
     except Exception as e:
         print(f"Error generating personalized greeting: {e}")
-        return f"Hi {lead_name}, I am Shyara, your Real Estate assistant. How can I help you today?"
+        return f"Hi {lead_name}, I am Shyara, your AI assistant. How can I help you today?"
 
 
-# The generate_ai_response function has been replaced with the Property Agent
-# See property_agent.py for the new implementation
+# The generate_ai_response function has been replaced with the Product Agent
+# See product_agent.py for the new implementation

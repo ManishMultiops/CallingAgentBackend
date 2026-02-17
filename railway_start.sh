@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 # Railway Backend Start Script
 echo "🔧 Starting Backend Service on Railway..."

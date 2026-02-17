@@ -44,7 +44,7 @@ def detect_callback_request(user_input):
         - "Can you call me tomorrow morning?"
         
         Examples of NOT callback requests:
-        - "Tell me more about the property"
+        - "Tell me more about the product"
         - "What's the price?"
         - "I'm interested"
         - "Can you send me details?"
@@ -200,7 +200,7 @@ def extract_date_time_fallback(user_input):
         return None
 
 
-def generate_callback_response(user_input, property_context=None, product_interest="real estate"):
+def generate_callback_response(user_input, product_context=None, product_interest="products"):
     """Generate response for callback requests"""
     try:
         if not settings.OPENAI_API_KEY:
@@ -215,11 +215,11 @@ def generate_callback_response(user_input, property_context=None, product_intere
                 # We have a specific time, confirm it
                 time_str = scheduled_time.strftime("%A, %B %d at %I:%M %p")
                 
-                property_info = ""
-                if property_context:
-                    property_info = f" about the {property_context.get('name', 'property')} in {property_context.get('location', 'the area')}"
+                product_info = ""
+                if product_context:
+                    product_info = f" about the {product_context.get('title', 'product')}"
                 
-                response = f"Perfect! I'll schedule a callback for you on {time_str}{property_info}. "
+                response = f"Perfect! I'll schedule a callback for you on {time_str}{product_info}. "
                 response += "Is that time convenient for you?"
                 
                 return {
@@ -240,7 +240,7 @@ def generate_callback_response(user_input, property_context=None, product_intere
                     'needs_confirmation': False
                 }
         else:
-            # Not a callback request, use regular property agent
+            # Not a callback request, use regular agent
             return {
                 'response': None,  # Will use regular agent
                 'callback_requested': False,
@@ -258,21 +258,21 @@ def generate_callback_response(user_input, property_context=None, product_intere
         }
 
 
-def generate_callback_confirmation_response(user_input, scheduled_time, property_context=None):
+def generate_callback_confirmation_response(user_input, scheduled_time, product_context=None):
     """Generate response when confirming callback time using AI"""
     try:
         if not settings.OPENAI_API_KEY:
-            return generate_callback_confirmation_fallback(user_input, scheduled_time, property_context)
+            return generate_callback_confirmation_fallback(user_input, scheduled_time, product_context)
         
         # If we don't yet have a scheduled_time, try to extract one from this user input
         if scheduled_time is None:
             new_time = extract_date_time(user_input)
             if new_time:
                 time_str = new_time.strftime("%A, %B %d at %I:%M %p")
-                property_info = ""
-                if property_context and isinstance(property_context, dict):
-                    property_info = f" about the {property_context.get('name', 'property')} in {property_context.get('location', 'the area')}"
-                response_text = f"How about {time_str}{property_info}? Does that work for you?"
+                product_info = ""
+                if product_context and isinstance(product_context, dict):
+                    product_info = f" about the {product_context.get('title', 'product')}"
+                response_text = f"How about {time_str}{product_info}? Does that work for you?"
                 return {
                     'response': response_text,
                     'confirmed': False,
@@ -319,11 +319,11 @@ def generate_callback_confirmation_response(user_input, scheduled_time, property
         
         if result == "CONFIRM":
             time_str = scheduled_time.strftime("%A, %B %d at %I:%M %p")
-            property_info = ""
-            if property_context and isinstance(property_context, dict):
-                property_info = f" about the {property_context.get('name', 'property')} in {property_context.get('location', 'the area')}"
+            product_info = ""
+            if product_context and isinstance(product_context, dict):
+                product_info = f" about the {product_context.get('title', 'product')}"
             
-            response_text = f"Excellent! I've scheduled your callback for {time_str}{property_info}. "
+            response_text = f"Excellent! I've scheduled your callback for {time_str}{product_info}. "
             response_text += "Thank you for your time today. Have a great day!"
             
             return {
@@ -345,11 +345,11 @@ def generate_callback_confirmation_response(user_input, scheduled_time, property
             new_time = extract_date_time(user_input)
             if new_time:
                 time_str = new_time.strftime("%A, %B %d at %I:%M %p")
-                property_info = ""
-                if property_context:
-                    property_info = f" about the {property_context.get('name', 'property')} in {property_context.get('location', 'the area')}"
+                product_info = ""
+                if product_context:
+                    product_info = f" about the {product_context.get('title', 'product')}"
                 
-                response_text = f"How about {time_str}{property_info}? Does that work for you?"
+                response_text = f"How about {time_str}{product_info}? Does that work for you?"
                 
                 return {
                     'response': response_text,
@@ -374,10 +374,10 @@ def generate_callback_confirmation_response(user_input, scheduled_time, property
             
     except Exception as e:
         print(f"Error in AI callback confirmation: {e}")
-        return generate_callback_confirmation_fallback(user_input, scheduled_time, property_context)
+        return generate_callback_confirmation_fallback(user_input, scheduled_time, product_context)
 
 
-def generate_callback_confirmation_fallback(user_input, scheduled_time, property_context=None):
+def generate_callback_confirmation_fallback(user_input, scheduled_time, product_context=None):
     """Fallback callback confirmation using keyword detection"""
     try:
         # Check if scheduled_time is None
@@ -401,11 +401,11 @@ def generate_callback_confirmation_fallback(user_input, scheduled_time, property
         if is_confirmed:
             time_str = scheduled_time.strftime("%A, %B %d at %I:%M %p")
             
-            property_info = ""
-            if property_context and isinstance(property_context, dict):
-                property_info = f" about the {property_context.get('name', 'property')} in {property_context.get('location', 'the area')}"
+            product_info = ""
+            if product_context and isinstance(product_context, dict):
+                product_info = f" about the {product_context.get('title', 'product')}"
             
-            response = f"Excellent! I've scheduled your callback for {time_str}{property_info}. "
+            response = f"Excellent! I've scheduled your callback for {time_str}{product_info}. "
             response += "Thank you for your time today. Have a great day!"
             
             return {
@@ -428,11 +428,11 @@ def generate_callback_confirmation_fallback(user_input, scheduled_time, property
             if new_time:
                 time_str = new_time.strftime("%A, %B %d at %I:%M %p")
                 
-                property_info = ""
-                if property_context:
-                    property_info = f" about the {property_context.get('name', 'property')} in {property_context.get('location', 'the area')}"
+                product_info = ""
+                if product_context:
+                    product_info = f" about the {product_context.get('title', 'product')}"
                 
-                response = f"How about {time_str}{property_info}? Does that work for you?"
+                response = f"How about {time_str}{product_info}? Does that work for you?"
                 
                 return {
                     'response': response,

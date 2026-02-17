@@ -7,18 +7,18 @@ from django.utils import timezone
 from datetime import timedelta
 import pandas as pd
 import io
-from .models import Property, Lead, CSVUpload
-from .serializers import PropertySerializer, LeadSerializer, CSVUploadSerializer
+from .models import Product, Lead, CSVUpload
+from .serializers import ProductSerializer, LeadSerializer, CSVUploadSerializer
 
 
-class PropertyViewSet(viewsets.ModelViewSet):
-    serializer_class = PropertySerializer
-    queryset = Property.objects.all()
+class ProductViewSet(viewsets.ModelViewSet):
+    serializer_class = ProductSerializer
+    queryset = Product.objects.all()
     
     def get_queryset(self):
         if self.request.user.is_authenticated:
-            return Property.objects.filter(user=self.request.user, is_active=True)
-        return Property.objects.filter(is_active=True)
+            return Product.objects.filter(user=self.request.user, is_active=True)
+        return Product.objects.none()
     
     def perform_create(self, serializer):
         if self.request.user.is_authenticated:
@@ -28,7 +28,7 @@ class PropertyViewSet(viewsets.ModelViewSet):
     
     @action(detail=False, methods=['get'])
     def active(self, request):
-        """Get only active properties"""
+        """Get only active products"""
         queryset = self.get_queryset().filter(is_active=True)
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
@@ -40,9 +40,8 @@ class PropertyViewSet(viewsets.ModelViewSet):
         
         if query:
             queryset = queryset.filter(
-                Q(name__icontains=query) |
-                Q(location__icontains=query) |
-                Q(property_type__icontains=query)
+                Q(title__icontains=query) |
+                Q(description__icontains=query)
             )
         
         serializer = self.get_serializer(queryset, many=True)
@@ -58,22 +57,9 @@ class LeadViewSet(viewsets.ModelViewSet):
             qs = Lead.objects.filter(user=self.request.user)
             status_filter = self.request.query_params.get('status')
             if status_filter:
-                if status_filter == 'converted':
-                    # Include leads with status='converted' OR leads with scheduled visits
-                    from calls.models import VisitAppointment
-                    leads_with_visits = VisitAppointment.objects.filter(
-                        user=self.request.user,
-                        status='scheduled'
-                    ).values_list('lead_id', flat=True).distinct()
-                    
-                    qs = qs.filter(
-                        Q(status='converted') | 
-                        Q(id__in=leads_with_visits)
-                    ).distinct()
-                else:
-                    qs = qs.filter(status=status_filter)
+                qs = qs.filter(status=status_filter)
             return qs
-        return Lead.objects.all()
+        return Lead.objects.none()
     
     def perform_create(self, serializer):
         if self.request.user.is_authenticated:
@@ -113,11 +99,18 @@ class LeadViewSet(viewsets.ModelViewSet):
             if new_status == 'in_progress':
                 # start call immediately
                 from calls.models import Call
+                import json
+                product_context = None
+                if lead.product:
+                    product_context = json.dumps({
+                        'title': lead.product.title,
+                        'description': lead.product.description or ''
+                    })
                 call = Call.objects.create(
                     lead=lead,
                     user=request.user,
                     status='initiated',
-                    property_context=lead.property.__dict__ if lead.property else None
+                    product_context=product_context
                 )
                 try:
                     from calls.tasks import initiate_call_task
@@ -153,7 +146,7 @@ class LeadViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(
                 Q(name__icontains=query) |
                 Q(phone_number__icontains=query) |
-                Q(property__name__icontains=query)
+                Q(product__title__icontains=query)
             )
         
         serializer = self.get_serializer(queryset, many=True)
@@ -175,8 +168,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 'id': lead.id,
                 'name': lead.name,
                 'phone_number': lead.phone_number,
-                'property': lead.property.name if lead.property else None,
-                'property_location': lead.property.location if lead.property else None,
+                'product': lead.product.title if lead.product else None,
                 'callback_scheduled_at': lead.callback_scheduled_at,
                 'status': lead.status,
                 'notes': lead.notes,
@@ -226,26 +218,16 @@ class LeadViewSet(viewsets.ModelViewSet):
     
     @action(detail=True, methods=['get'])
     def recommendations(self, request, pk=None):
-        """Get property recommendations for a lead"""
+        """Get product recommendations for a lead"""
         lead = self.get_object()
+        from calls.product_recommender import recommend_products
         
-        from calls.property_recommender import recommend_properties, get_recommendation_score
-        from data_management.serializers import PropertySerializer
-        
-        recommended = recommend_properties(lead, limit=5)
-        
-        # Add recommendation scores
-        recommendations_data = []
-        for prop in recommended:
-            score = get_recommendation_score(prop, lead)
-            prop_data = PropertySerializer(prop).data
-            prop_data['recommendation_score'] = score
-            recommendations_data.append(prop_data)
+        recs = recommend_products(lead)
         
         return Response({
             'lead_id': lead.id,
             'lead_name': lead.name,
-            'recommendations': recommendations_data
+            'recommendations': recs
         })
     
     @action(detail=False, methods=['get'])
@@ -293,14 +275,15 @@ class CSVUploadViewSet(viewsets.ModelViewSet):
         writer.writerow([
             'Name',
             'Number',
-            'Property ID',
+            'Product ID',
             'Preferred Language',  # en | hi | zh
             'Schedule At'          # YYYY-MM-DD HH:MM:SS (optional)
         ])
         # Example rows
-        writer.writerow(['David Chen', '+14155550100', '123', 'en', ''])
-        writer.writerow(['Rahul Sharma', '+919876543210', '124', 'hi', '2025-11-01 10:30:00'])
-        writer.writerow(['Li Na', '+8613812345678', '125', 'zh', '2025-11-02 09:00:00'])
+        writer.writerow(['John Doe', '+919999999999', '1', 'en', ''])
+        writer.writerow(['Jane Smith', '+14150000000', '2', 'hi', ''])
+        writer.writerow(['Li Wei', '+8613800138000', '1', 'chi', ''])
+        writer.writerow(['Jean Dupont', '+33123456789', '2', 'fre', ''])
         return response
     
     @action(detail=True, methods=['post'])
@@ -315,7 +298,7 @@ class CSVUploadViewSet(viewsets.ModelViewSet):
             df = pd.read_csv(csv_upload.file)
             
             # Validate required columns
-            required_columns = ['Name', 'Number', 'Property ID']
+            required_columns = ['Name', 'Number', 'Product ID']
             if not all(col in df.columns for col in required_columns):
                 return Response({
                     'error': f'CSV must contain columns: {", ".join(required_columns)}'
@@ -325,7 +308,7 @@ class CSVUploadViewSet(viewsets.ModelViewSet):
             processed_count = 0
             for _, row in df.iterrows():
                 try:
-                    property_obj = Property.objects.get(id=row['Property ID'], user=request.user)
+                    product_obj = Product.objects.get(id=row['Product ID'], user=request.user)
                     # Optional fields
                     preferred_language = row['Preferred Language'] if 'Preferred Language' in df.columns and pd.notna(row['Preferred Language']) else 'en'
                     scheduled_call_at = None
@@ -338,14 +321,14 @@ class CSVUploadViewSet(viewsets.ModelViewSet):
                     Lead.objects.create(
                         name=row['Name'],
                         phone_number=row['Number'],
-                        property=property_obj,
+                        product=product_obj,
                         user=request.user,
-                        preferred_language=preferred_language if preferred_language in ['en','hi','zh'] else 'en',
+                        preferred_language=preferred_language if preferred_language in ['en','hi','zh', 'fr', 'chi', 'fre'] else 'en',
                         scheduled_call_at=scheduled_call_at
                     )
                     processed_count += 1
-                except Property.DoesNotExist:
-                    continue  # Skip invalid property IDs
+                except Product.DoesNotExist:
+                    continue  # Skip invalid product IDs
             
             # Update CSV upload record
             csv_upload.processed = True

@@ -97,7 +97,7 @@ def extract_topics(transcription):
         prompt = f"""
         Extract the key topics, concerns, and interests mentioned in this phone call conversation.
         Return a comma-separated list of topics. Focus on:
-        - Property concerns (price, location, size, amenities)
+        - Product concerns (price, features, quality, compatibility)
         - Customer interests (budget, timeline, requirements)
         - Questions asked
         - Objections raised
@@ -253,7 +253,7 @@ def extract_competitor_mentions(transcription):
     if len(competitors) == 0 and len(text) > 100:
         try:
             prompt = f"""
-            Extract any competitor company names or real estate agencies mentioned in this conversation.
+            Extract any competitor company names mentioned in this conversation.
             Return only company names, comma-separated. If none, return "none".
             
             Conversation: {text[:1000]}
@@ -290,10 +290,10 @@ def detect_objections(transcription):
     
     objection_keywords = {
         'price': ['too expensive', 'too high', 'cheaper', 'budget', 'afford', 'cost'],
-        'location': ['too far', 'location', 'distance', 'area', 'neighborhood'],
+        'features': ['missing', 'feature', 'capability', 'needs', 'want'],
         'timing': ['not ready', 'later', 'wait', 'timing', 'not now'],
-        'size': ['too big', 'too small', 'size', 'space'],
-        'amenities': ['features', 'amenities', 'missing', 'need']
+        'quality': ['quality', 'reliability', 'durability', 'break', 'performance'],
+        'compatibility': ['works with', 'compatible', 'integration', 'fit']
     }
     
     objections = []

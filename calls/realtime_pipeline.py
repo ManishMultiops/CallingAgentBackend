@@ -26,8 +26,9 @@ from websockets.client import connect as ws_connect
 
 from django.conf import settings
 
-from .models import BotSettings, Call, VisitAppointment
-from .property_agent import validate_property_context
+from .models import BotSettings, Call, ProductDemo
+from data_management.models import Product
+from .product_agent import validate_product_context
 from .question_confidence import validate_question_relevance, get_clarification_message
 from .callback_service import schedule_callback
 from django.utils import timezone
@@ -75,7 +76,7 @@ LANGUAGE_CONFIG = {
         #     "location, price, amenities, and features. Is there something specific about this property you'd like to know?"
         # ),
         "fallback_unrelated": (
-            "I'm sorry, I'm here to help you with information about this property. Is there something specific about the property you'd like to know?"
+            "I'm sorry, I'm here to help you with information about this product. Is there something specific about the product you'd like to know?"
         ),
         "fallback_clarify": (
             "I'm sorry, I didn't quite catch that. Could you please repeat or rephrase your question?"
@@ -89,10 +90,10 @@ LANGUAGE_CONFIG = {
     "hi": {
         "label": "Hindi",
         "fallback_unknown": (
-            "माफ करें, मेरे पास यह जानकारी उपलब्ध नहीं है। मैं आपको संपत्ति के स्थान, मूल्य, सुविधाओं और विशेषताओं के बारे में बता सकती हूं। क्या इस संपत्ति के बारे में कुछ विशिष्ट जानना चाहेंगे?"
+            "माफ करें, मेरे पास यह जानकारी उपलब्ध नहीं है। मैं आपको उत्पाद के विवरण, मूल्य और विशेषताओं के बारे में बता सकती हूं। क्या इस उत्पाद के बारे में कुछ विशिष्ट जानना चाहेंगे?"
         ),
         "fallback_unrelated": (
-            "माफ करें, मैं यहां इस संपत्ति के बारे में जानकारी देने के लिए हूं। क्या आप संपत्ति के बारे में कुछ विशिष्ट जानना चाहेंगे?"
+            "माफ करें, मैं यहां इस उत्पाद के बारे में जानकारी देने के लिए हूं। क्या आप उत्पाद के बारे में कुछ विशिष्ट जानना चाहेंगे?"
         ),
         "fallback_clarify": (
             "माफ करें, मैंने वह ठीक से नहीं सुना। क्या आप कृपया अपना प्रश्न दोहरा या दोबारा कह सकते हैं?"
@@ -106,10 +107,10 @@ LANGUAGE_CONFIG = {
     "zh": {
         "label": "Chinese",
         "fallback_unknown": (
-            "抱歉，我没有这些信息。我可以告诉您房产的位置、价格、设施和特点。您想了解这处房产的什么具体信息吗？"
+            "抱歉，我没有这些信息。我可以告诉您产品的价格、描述和特点。您想了解这个产品的什么具体信息吗？"
         ),
         "fallback_unrelated": (
-            "抱歉，我在这里是为了帮您了解这处房产的信息。您想了解这处房产的什么具体信息吗？"
+            "抱歉，我在这里是为了帮您了解这个产品的信息。您想了解这个产品的什么具体信息吗？"
         ),
         "fallback_clarify": (
             "抱歉，我没听清楚。您能再说一遍或者换一种方式表达吗？"
@@ -123,10 +124,10 @@ LANGUAGE_CONFIG = {
     "fr": {
         "label": "French",
         "fallback_unknown": (
-            "Je suis désolé, je n'ai pas cette information disponible. Je peux vous renseigner sur l'emplacement de la propriété, son prix, ses équipements et ses caractéristiques. Y a-t-il quelque chose de spécifique que vous aimeriez savoir ?"
+            "Je suis désolé, je n'ai pas cette information disponible. Je peux vous renseigner sur le prix du produit, sa description et ses caractéristiques. Y a-t-il quelque chose de spécifique que vous aimeriez savoir ?"
         ),
         "fallback_unrelated": (
-            "Je suis désolé, je suis ici pour vous aider avec les informations sur cette propriété. Y a-t-il quelque chose de spécifique que vous aimeriez savoir ?"
+            "Je suis désolé, je suis ici pour vous aider avec les informations sur ce produit. Y a-t-il quelque chose de spécifique que vous aimeriez savoir ?"
         ),
         "fallback_clarify": (
             "Je suis désolé, je n'ai pas bien compris. Pourriez-vous répéter ou reformuler votre question ?"
@@ -151,9 +152,9 @@ def _normalize_language(raw_language: Optional[str]) -> str:
         return "en"
     if normalized.startswith("hi") or "hindi" in normalized:
         return "hi"
-    if normalized.startswith("zh") or "chinese" in normalized or normalized.startswith("cn"):
+    if normalized.startswith("zh") or "chinese" in normalized or normalized.startswith("cn") or normalized.startswith("chi"):
         return "zh"
-    if normalized.startswith("fr") or "french" in normalized:
+    if normalized.startswith("fr") or "french" in normalized or normalized.startswith("fre"):
         return "fr"
     return "en"
 
@@ -161,7 +162,7 @@ def _normalize_language(raw_language: Optional[str]) -> str:
 @sync_to_async
 def _load_call(call_id: str) -> Call:
     return (
-        Call.objects.select_related("lead", "lead__property", "user")
+        Call.objects.select_related("lead", "lead__product", "user")
         .filter(id=call_id)
         .first()
     )
@@ -188,7 +189,7 @@ def _append_transcription(call_id: str, role: str, text: str) -> None:
     call.save(update_fields=["transcription"])
 
 
-def _parse_property_context(raw_context) -> Optional[dict]:
+def _parse_product_context(raw_context) -> Optional[dict]:
     if not raw_context:
         return None
     if isinstance(raw_context, dict):
@@ -207,130 +208,90 @@ async def build_session_instructions(call: Call) -> str:
     """Generate system instructions for the realtime agent based on call context,
     mirroring the non-realtime prompt structure (facts + strict rules)."""
     lead = getattr(call, "lead", None)
-    property_block = ""
-    current_property_name = ""
+    product_block = ""
+    current_product_title = ""
 
-    # First, try to get property from Lead model (call.lead.property) - this is the selected property
-    property_obj = None
+    # First, try to get product from Lead model (call.lead.product) - this is the selected product
+    product_obj = None
     if lead:
         logger.info("Lead found for call %s: %s (ID: %s)", call.id, lead.name, lead.id)
-        if hasattr(lead, "property"):
-            logger.info("Lead has 'property' attribute for call %s", call.id)
-            if lead.property:
+        if hasattr(lead, "product"):
+            logger.info("Lead has 'product' attribute for call %s", call.id)
+            if lead.product:
                 try:
-                    property_obj = lead.property
-                    current_property_name = property_obj.name.lower()
-                    logger.info("✓ Using property from Lead model for call %s: %s (ID: %s, Type: %s, Price: %s)", 
-                              call.id, property_obj.name, property_obj.id, property_obj.property_type, property_obj.price)
+                    product_obj = lead.product
+                    current_product_title = product_obj.title.lower()
+                    logger.info("✓ Using product from Lead model for call %s: %s (ID: %s)", 
+                              call.id, product_obj.title, product_obj.id)
                 except Exception as e:
-                    logger.error("✗ Error accessing lead.property for call %s: %s", call.id, e)
+                    logger.error("✗ Error accessing lead.product for call %s: %s", call.id, e)
             else:
-                logger.warning("✗ Lead.property is None for call %s (lead ID: %s)", call.id, lead.id)
+                logger.warning("✗ Lead.product is None for call %s (lead ID: %s)", call.id, lead.id)
         else:
-            logger.warning("✗ Lead does not have 'property' attribute for call %s", call.id)
+            logger.warning("✗ Lead does not have 'product' attribute for call %s", call.id)
     else:
         logger.warning("✗ No lead found for call %s", call.id)
     
-    # If no property from Lead, try property_context (JSON string) as fallback
-    if not property_obj:
-        property_context = _parse_property_context(call.property_context)
-        logger.info("Building session instructions for call %s. Property context type: %s, value: %s", 
-                    call.id, type(call.property_context), str(call.property_context)[:100] if call.property_context else "None")
+    # If no product from Lead, try product_context (JSON string) as fallback
+    if not product_obj:
+        product_context = _parse_product_context(call.product_context)
+        logger.info("Building session instructions for call %s. Product context type: %s, value: %s", 
+                    call.id, type(call.product_context), str(call.product_context)[:100] if call.product_context else "None")
         
-        if property_context and validate_property_context(property_context):
-            logger.info("Property context validated for call %s: %s", call.id, property_context.get("name", "Unknown"))
-            name = property_context.get("name", "Property")
-            current_property_name = name.lower()
-            location = property_context.get("location", "Location not specified")
-            property_type = property_context.get("property_type", "Property type not specified")
-            price = property_context.get("price")
-            if isinstance(price, (int, float)):
-                price_value = f"\u20B9{int(price):,}"
-            else:
-                price_value = str(price) if price else "price on request"
-            area = property_context.get("area", "Area not specified")
-            description = property_context.get("description", "No description available")
-            amenities = property_context.get("amenities", "Standard amenities")
+        if product_context and validate_product_context(product_context):
+            logger.info("Product context validated for call %s: %s", call.id, product_context.get("title", "Unknown"))
+            title = product_context.get("title", "Product")
+            current_product_title = title.lower()
+            description = product_context.get("description", "No description available")
 
-            property_block = (
-                "SPECIFIC PROPERTY INFORMATION (USE THIS EXACT DATA):\n"
-                f"- Property Name: {name}\n"
-                f"- Exact Location/Address: {location}\n"
-                f"- Property Type: {property_type}\n"
-                f"- Exact Price: {price_value}\n"
-                f"- Area/Size: {area}\n"
-                f"- Description: {description}\n"
-                f"- Amenities: {amenities}\n\n"
-                "IMPORTANT: When answering questions about this property, ALWAYS use the exact information provided above. Do not make up or generalize information."
+            product_block = (
+                "SPECIFIC PRODUCT INFORMATION (USE THIS EXACT DATA):\n"
+                f"- Product Title: {title}\n"
+                f"- Description: {description}\n\n"
+                "IMPORTANT: When answering questions about this product, ALWAYS use the exact information provided above. Do not make up or generalize information."
             )
         else:
-            logger.warning("No valid property context found for call %s. Property context: %s", 
-                          call.id, str(call.property_context)[:200] if call.property_context else "None")
-            # Set property_block to error message if no valid context found
-            property_block = "ERROR: No property information available. If user asks about property details, inform them that property information is temporarily unavailable and you cannot provide specific details."
+            logger.warning("No valid product context found for call %s. Product context: %s", 
+                          call.id, str(call.product_context)[:200] if call.product_context else "None")
+            # Set product_block to error message if no valid context found
+            product_block = "ERROR: No product information available. If user asks about product details, inform them that product information is temporarily unavailable and you cannot provide specific details."
     else:
-        # Use property from Lead model (selected property)
+        # Use product from Lead model (selected product)
         try:
-            # Format price properly
-            price_value = "price on request"
-            if property_obj.price:
-                try:
-                    price = float(property_obj.price)
-                    if price > 0:
-                        price_value = f"\u20B9{int(price):,}"
-                except (ValueError, TypeError):
-                    price_value = str(property_obj.price) if property_obj.price else "price on request"
+            # Build comprehensive product block with all available information
+            product_details = []
+            product_details.append(f"Product Title: {product_obj.title}")
             
-            # Build comprehensive property block with all available information
-            property_details = []
-            property_details.append(f"Property Name: {property_obj.name}")
-            property_details.append(f"Location/Address: {property_obj.location or 'Location not specified'}")
-            property_details.append(f"Property Type: {property_obj.property_type or 'Property type not specified'}")
-            property_details.append(f"Price: {price_value}")
-            property_details.append(f"Area/Size: {property_obj.area or 'Area not specified'}")
-            
-            if property_obj.description:
-                property_details.append(f"Description: {property_obj.description}")
+            if product_obj.description:
+                product_details.append(f"Description: {product_obj.description}")
             else:
-                property_details.append("Description: No description available")
+                product_details.append("Description: No description available")
+
+            if hasattr(product_obj, 'price_range') and product_obj.price_range:
+                product_details.append(f"Price Range: {product_obj.price_range}")
             
-            if property_obj.amenities:
-                # Format amenities nicely
-                amenities_str = property_obj.amenities
-                if isinstance(amenities_str, str):
-                    # If it's a comma-separated string, format it nicely
-                    if ',' in amenities_str:
-                        amenities_list = [a.strip() for a in amenities_str.split(',') if a.strip()]
-                        amenities_str = ', '.join(amenities_list)
-                property_details.append(f"Amenities: {amenities_str}")
-            else:
-                property_details.append("Amenities: Standard amenities")
-            
-            property_block = (
-                "SPECIFIC PROPERTY INFORMATION (USE THIS EXACT DATA):\n"
-                + "\n".join([f"- {detail}" for detail in property_details])
+            product_block = (
+                "SPECIFIC PRODUCT INFORMATION (USE THIS EXACT DATA):\n"
+                + "\n".join([f"- {detail}" for detail in product_details])
                 + "\n\n"
-                + "IMPORTANT: When answering questions about this property, ALWAYS use the exact information provided above. Do not make up or generalize information."
+                + "IMPORTANT: When answering questions about this product, ALWAYS use the exact information provided above. Do not make up or generalize information."
             )
             
-            logger.info("✓ Property block created from Lead.property for call %s: %s", call.id, property_obj.name)
-            logger.info("Property details: Name=%s, Type=%s, Price=%s, Location=%s", 
-                       property_obj.name, property_obj.property_type, price_value, property_obj.location)
-            logger.debug("Property block content preview: %s", property_block[:300] if property_block else "Empty")
+            logger.info("✓ Product block created from Lead.product for call %s: %s", call.id, product_obj.title)
         except Exception as e:
-            logger.error("✗ Error building property block from Lead.property for call %s: %s", call.id, e)
+            logger.error("✗ Error building product block from Lead.product for call %s: %s", call.id, e)
             import traceback
             logger.error("Traceback: %s", traceback.format_exc())
-            property_block = "ERROR: Could not load property information. Please inform the user that property details are temporarily unavailable."
+            product_block = "ERROR: Could not load product information. Please inform the user that product details are temporarily unavailable."
 
-    # Ensure property_block is never empty - set default if still empty
-    if not property_block or property_block.strip() == "":
-        logger.error("✗ Property block is empty for call %s - setting error message", call.id)
-        property_block = "ERROR: No property information available. If user asks about property details, inform them that property information is temporarily unavailable and you cannot provide specific details."
+    # Ensure product_block is never empty - set default if still empty
+    if not product_block or product_block.strip() == "":
+        logger.error("✗ Product block is empty for call %s - setting error message", call.id)
+        product_block = "ERROR: No product information available. If user asks about product details, inform them that product information is temporarily unavailable and you cannot provide specific details."
     
     greeting_name = lead.name if lead and lead.name else "there"
     company_name = getattr(call.user, "company_name", "our company") if call.user else "our company"
-    product_interest = getattr(lead, "product_interested", "real estate") if lead else "real estate"
+    product_interest = getattr(lead, "product_interested", "products") if lead else "products"
     language = _normalize_language(getattr(lead, "preferred_language", "en"))
 
     # Include brief conversation history (last few lines) to maintain context
@@ -381,20 +342,19 @@ async def build_session_instructions(call: Call) -> str:
         greeting_msg = custom_greeting_template.replace("{name}", greeting_name).replace("{{name}}", greeting_name)
         if company_name:
             greeting_msg = greeting_msg.replace("{company_name}", company_name).replace("{{company_name}}", company_name)
-        # Get property context for greeting replacements
-        property_context_for_greeting = None
-        if lead and hasattr(lead, "property") and lead.property:
-            property_context_for_greeting = {
-                "name": lead.property.name,
-                "location": lead.property.location,
+        # Get product context for greeting replacements
+        product_context_for_greeting = None
+        if lead and hasattr(lead, "product") and lead.product:
+            product_context_for_greeting = {
+                "title": lead.product.title,
+                "description": lead.product.description,
             }
-        elif call.property_context:
-            property_context_for_greeting = _parse_property_context(call.property_context)
-        if property_context_for_greeting and isinstance(property_context_for_greeting, dict):
-            property_name = property_context_for_greeting.get('name', 'this property')
-            location = property_context_for_greeting.get('location', 'the area')
-            greeting_msg = greeting_msg.replace("{property}", property_name).replace("{{property}}", property_name)
-            greeting_msg = greeting_msg.replace("{location}", location).replace("{{location}}", location)
+        elif call.product_context:
+            product_context_for_greeting = _parse_product_context(call.product_context)
+        # Replace product/description if present
+        if product_context_for_greeting and isinstance(product_context_for_greeting, dict):
+            product_title = product_context_for_greeting.get('title', 'this product')
+            greeting_msg = greeting_msg.replace("{product}", product_title).replace("{{product}}", product_title)
 
     language_config = LANGUAGE_CONFIG[language]
 
@@ -403,7 +363,7 @@ async def build_session_instructions(call: Call) -> str:
     current_time_str = now_local.strftime("%A, %B %d, %Y at %I:%M %p")
 
     # Build simple, focused instructions
-    instructions = f"""You are a Property Agent for {company_name}.
+    instructions = f"""You are an AI Agent for {company_name}.
     
     CURRENT DATE AND TIME: {current_time_str}
     (Use this to calculate relative times like "tomorrow" or "next Monday")
@@ -411,42 +371,44 @@ async def build_session_instructions(call: Call) -> str:
     Greeting: "{greeting_msg}"
     
     STYLE AND TONE:
-    - You must sound like a REAL HUMAN property agent, not an AI.
+    - You must sound like a REAL HUMAN agent, not an AI.
     - {language_config['voice_hint']}
     - Do not be too formal. Be professional but conversational.
     - Vary your pitch and tone naturally.
     
     CONVERSATION PRIORITY:
     1. **ANSWER THE USER'S QUESTION** (Highest Priority)
-    2. Provide property details from context.
-    3. ONLY ask for a schedule/visit if the user EXPLICITLY requests it or shows high interest.
+    2. Provide product details from context.
+    3. ONLY ask for a schedule/callback if the user EXPLICITLY requests it or shows high interest.
     
     CONVERSATION FLOW:
     1. **GREET**: Start with the greeting above.
     2. **WAIT**: AFTER greeting, STOP talking and WAIT for the user to respond.
-    3. **LISTEN & ANSWER**: Listen to the user's question, check PROPERTY CONTEXT, and answer.
+    3. **LISTEN & ANSWER**: Listen to the user's question, check PRODUCT CONTEXT, and answer.
     4. **CLOSE**: If the user indicates they are done, not interested, or says goodbye, use the `end_call` tool.
 
     CRITICAL INSTRUCTIONS:
     - **WAIT FOR USER**: After the greeting "{greeting_msg}", you MUST wait for the user to speak.
-    - **CHECK CONTEXT**: Always check PROPERTY CONTEXT below before answering.
-    - **DO NOT LOOP**: Do not keep asking the same question (like "when you want to visit") if the user is asking something else.
+    - **CHECK CONTEXT**: Always check PRODUCT CONTEXT below before answering.
+    - **DYNAMIC DETAILS**: If the user asks for more details, technical specifications, or pricing that isn't in the context below, use the `get_product_details` tool to fetch live data.
+    - **DO NOT LOOP**: Do not keep asking the same question if the user is asking something else.
     - **DETECT HANGUP**: If user says "stop calling", "not interested", "wrong number", or "bye", call the `end_call` tool immediately.
 
-    PROPERTY CONTEXT:
-    {property_block if property_block else "ERROR: No property information available."}
+    PRODUCT CONTEXT:
+    {product_block if product_block else "ERROR: No product information available."}
 
-    SCHEDULING (ONLY IF REQUESTED):
-    - **Do NOT** ask for a visit or callback in every response.
+    SCHEDULING:
+    - **PROACTIVE OFFER**: In every conversation, you SHOULD ask if they would like to schedule a **FREE demo** of the product.
     - **ONLY** use these tools if the user specifically asks to schedule or agrees to a suggestion.
     - **CALLBACKS**: If user asks for a callback, use `schedule_callback`.
-    - **VISITS**: If user wants to visit/see property, use `schedule_visit`.
-    - **ALWAYS confirm**: "I have scheduled that for [repeat time]. Is there anything else?"
+    - **DEMOS**: If user agrees to a demo, ask for a date and time and use `schedule_demo`.
+    - **PRODUCT DETAILS**: Use `get_product_details` ONLY if specific info (like price or specs) is missing from the context above.
+    - **ALWAYS confirm**: "Great! I have scheduled your product demo for [repeat time]. Is there anything else?"
 
     RULES:
-    1. Answer property questions from context.
-    2. If info missing -> "I don't have that specific information."
-    3. Unrelated questions -> "I can only help with property queries."
+    1. Answer product questions from context. If missing, use `get_product_details` BEFORE giving up.
+    2. If info still missing after tool call -> "I don't have that specific information."
+    3. Unrelated questions -> "I can only help with product-related queries."
     4. Keep answers short (2-3 sentences).
     
     Start the conversation by sending the greeting, then waiting.
@@ -814,6 +776,8 @@ class RealtimeCallSession:
             # Log local audio status
             logger.info("Starting realtime session for call %s - Local audio mode: %s (available: %s)", 
                        self.call_id, self._use_local_audio, _local_audio_available)
+            if not self.api_key:
+                logger.error("❌ CRITICAL: No API Key found for this call!")
 
             # Try to connect with retry logic
             connection_success = False
@@ -880,22 +844,7 @@ class RealtimeCallSession:
         instructions = await build_session_instructions(self.call)
         logger.info("Session instructions generated for call %s (length: %d chars)", self.call_id, len(instructions))
         
-        # Verify property information is present in instructions
-        if "Price:" in instructions:
-            # Extract price line for verification
-            import re
-            price_match = re.search(r"Price:\s*([^\n]+)", instructions)
-            if price_match:
-                price_in_instructions = price_match.group(1).strip()
-                logger.info("✓ Price information found in instructions: %s", price_in_instructions)
-                print(f"[SESSION] ✓ Price found in instructions: {price_in_instructions}")
-            else:
-                logger.warning("✗ Price: found in instructions but could not extract value")
-        else:
-            logger.error("✗ NO PRICE INFORMATION found in session instructions for call %s!", self.call_id)
-            print(f"[SESSION] ✗ WARNING: No price information in instructions!")
-        
-        logger.debug("Instructions preview: %s", instructions[:500] if len(instructions) > 500 else instructions)
+        # logger.debug("Instructions preview: %s", instructions[:500] if len(instructions) > 500 else instructions)
         
         # Determine voice based on language
         lead = getattr(self.call, "lead", None)
@@ -974,21 +923,35 @@ class RealtimeCallSession:
             },
             {
                 "type": "function",
-                "name": "schedule_visit",
-                "description": "Schedule a physical property visit or viewing.",
+                "name": "schedule_demo",
+                "description": "Schedule a product demo for the user.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "datetime": {
                             "type": "string",
-                            "description": "ISO 8601 formatted date and time for the visit."
+                            "description": "ISO 8601 formatted date and time for the demo."
                         },
                         "notes": {
                             "type": "string",
-                            "description": "Notes about the visit (e.g., specific focus)."
+                            "description": "Notes about the demo (e.g., specific questions they have)."
                         }
                     },
                     "required": ["datetime"]
+                }
+            },
+            {
+                "type": "function",
+                "name": "get_product_details",
+                "description": "Fetch detailed information about a product including price, features, and description.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "product_id": {
+                            "type": "integer",
+                            "description": "The ID of the product to fetch details for."
+                        }
+                    }
                 }
             }
         ])
@@ -1011,25 +974,24 @@ class RealtimeCallSession:
         greeting_name = lead.name if lead and lead.name else "there"
         company_name = getattr(self.call.user, "company_name", "our company") if self.call.user else "our company"
         
-        # Get property context for greeting
-        property_context = None
-        if lead and hasattr(lead, "property") and lead.property:
-            property_context = {
-                "name": lead.property.name,
-                "location": lead.property.location,
-                "property_type": lead.property.property_type,
+        # Get product context for greeting
+        product_context = None
+        if lead and hasattr(lead, "product") and lead.product:
+            product_context = {
+                "title": lead.product.title,
+                "description": lead.product.description or '',
             }
-        elif self.call.property_context:
-            property_context = _parse_property_context(self.call.property_context)
+        elif self.call.product_context:
+            product_context = _parse_product_context(self.call.product_context)
         
         # Format greeting using the same logic as generate_personalized_greeting
-        greeting_text = f"Hello! {greeting_name} I'm calling from {company_name}. How may I help you today? Do let me know your query related to property."
+        greeting_text = f"Hello! {greeting_name} I'm calling from {company_name}. How may I help you today? Do let me know your query related to our products."
         if self.bot_settings:
             lead_lang = _normalize_language(getattr(lead, "preferred_language", "en")) if lead else "en"
             
             # Default greeting templates by language (with placeholders) - same as webhook_views
             default_greetings = {
-                'en': "Hello! {name} I'm calling from {company_name}. How may I help you today? Do let me know your query related to property.",
+                'en': "Hello! {name} I'm calling from {company_name}. How may I help you today? Do let me know your entry related to our products.",
                 'hi': "नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रही हूं। आज मैं आपकी कैसे मदद कर सकती हूं?",
                 'zh': "你好！{name} 我是从{company_name}打来的电话。今天我能为您做些什么？",
                 'fr': "Bonjour! {name} Je vous appelle de la part de {company_name}. Comment puis-je vous aider aujourd'hui ?"
@@ -1054,11 +1016,9 @@ class RealtimeCallSession:
                 greeting_text = custom_greeting.replace("{name}", greeting_name).replace("{{name}}", greeting_name)
                 if company_name:
                     greeting_text = greeting_text.replace("{company_name}", company_name).replace("{{company_name}}", company_name)
-                if property_context and isinstance(property_context, dict):
-                    property_name = property_context.get('name', 'this property')
-                    location = property_context.get('location', 'the area')
-                    greeting_text = greeting_text.replace("{property}", property_name).replace("{{property}}", property_name)
-                    greeting_text = greeting_text.replace("{location}", location).replace("{{location}}", location)
+                if product_context and isinstance(product_context, dict):
+                    product_title = product_context.get('title', 'this product')
+                    greeting_text = greeting_text.replace("{product}", product_title).replace("{{product}}", product_title)
         
         # Store greeting text to send when stream is ready
         self._greeting_text = greeting_text
@@ -1197,12 +1157,14 @@ class RealtimeCallSession:
 
     async def _consume_twilio(self) -> None:
         while True:
+            if self._closed or self.websocket.application_state == WebSocketState.DISCONNECTED:
+                break
             try:
                 message = await self.websocket.receive_json()
                 event_type = message.get("event")
                 
                 # Log received events for debugging
-                logger.debug("Received Twilio event: %s for call %s", event_type, self.call_id)
+                logger.info("Received Twilio event: %s for call %s", event_type, self.call_id)
 
                 if event_type == "start":
                     self.stream_sid = message.get("start", {}).get("streamSid")
@@ -1243,12 +1205,17 @@ class RealtimeCallSession:
             except json.JSONDecodeError as e:
                 logger.error("Invalid JSON received from Twilio: %s", e)
                 break
+            except WebSocketDisconnect:
+                logger.info("Twilio stream disconnected for call %s", self.call_id)
+                break
             except RuntimeError as e:
                 # Starlette/FastAPI raises RuntimeError: WebSocket is not connected
-                if "WebSocket is not connected" in str(e) and self._closed:
-                    logger.info("WebSocket disconnected during shutdown (expected)")
-                    break
-                logger.exception("RuntimeError processing Twilio message: %s", e)
+                # or "Need to call 'accept' first"
+                err_msg = str(e).lower()
+                if self._closed or "connected" in err_msg or "accept" in err_msg:
+                    logger.info("Twilio WebSocket closed for call %s (expected)", self.call_id)
+                else:
+                    logger.exception("RuntimeError in Twilio consumer for call %s: %s", self.call_id, e)
                 break
             except Exception as e:
                 logger.exception("Error processing Twilio message: %s", e)
@@ -1258,7 +1225,7 @@ class RealtimeCallSession:
         try:
             async for raw in self.openai_ws:
                 # Check if call was closed/terminated
-                if self._closed:
+                if self._closed or (self.openai_ws and self.openai_ws.closed):
                     logger.info("Call marked as closed, breaking OpenAI consumer loop")
                     break
                 
@@ -1653,14 +1620,17 @@ class RealtimeCallSession:
                         logger.info("Tool 'end_call' triggered for call %s. Reason: %s", self.call_id, reason)
                         if self.call:
                             await self._update_call_disposition(reason, lead_status)
-                        await self.websocket.close(code=1000, reason="Tool invoked end_call")
                         self._closed = True
+                        await self.websocket.close(code=1000, reason="Tool invoked end_call")
                         
                 elif tool_name == "schedule_callback":
                     await self._handle_schedule_callback(arguments)
                     
-                elif tool_name == "schedule_visit":
-                     await self._handle_schedule_visit(arguments)
+                elif tool_name == "schedule_demo":
+                     await self._handle_schedule_demo(arguments)
+                
+                elif tool_name == "get_product_details":
+                     await self._handle_get_product_details(arguments, call_id)
                 
                 else:
                     logger.warning("No handler for tool: %s", tool_name)
@@ -1704,37 +1674,96 @@ class RealtimeCallSession:
             logger.error("Failed to schedule callback: %s", e)
 
     @sync_to_async
-    def _handle_schedule_visit(self, args: dict):
+    def _handle_schedule_demo(self, args: dict):
         try:
             timestamp = args.get("datetime")
             notes = args.get("notes", "")
-            logger.info(f"[SCHEDULE VISIT] Args received: timestamp={timestamp}, notes={notes}")
+            logger.info(f"[SCHEDULE DEMO] Args received: timestamp={timestamp}, notes={notes}")
             
             if timestamp:
                 dt = date_parser.parse(timestamp)
-                logger.info(f"[SCHEDULE VISIT] Parsed datetime: {dt}")
+                logger.info(f"[SCHEDULE DEMO] Parsed datetime: {dt}")
                 
                 if self.call and self.call.lead:
-                    logger.info(f"[SCHEDULE VISIT] Creating appointment for Lead ID: {self.call.lead.id}, User ID: {self.call.user.id}")
-                    VisitAppointment.objects.create(
-                        lead=self.call.lead,
+                    logger.info(f"[SCHEDULE DEMO] Creating demo for Lead ID: {self.call.lead.id}, User ID: {self.call.user.id}")
+                    
+                    # Get lead and product info for denormalization
+                    lead = self.call.lead
+                    product_title = lead.product.title if lead.product else "General Product"
+                    
+                    ProductDemo.objects.create(
+                        lead=lead,
                         user=self.call.user,
                         scheduled_at=dt,
-                        notes=notes
+                        notes=notes,
+                        lead_name=lead.name,
+                        lead_phone=lead.phone_number,
+                        product_title=product_title
                     )
-                    logger.info("Values: Scheduled visit for %s", dt)
+                    logger.info("Values: Scheduled demo for %s", dt)
                     
-                    # Update lead status to converted if it's currently pending
-                    if self.call.lead.status == 'pending':
-                        self.call.lead.status = 'converted'
-                        self.call.lead.save(update_fields=['status'])
-                        logger.info(f"[SCHEDULE VISIT] Updated lead {self.call.lead.id} status to 'converted'")
+                    # Update lead status to converted
+                    lead.status = 'converted'
+                    lead.save(update_fields=['status'])
+                    logger.info(f"[SCHEDULE DEMO] Updated lead {lead.id} status to 'converted'")
+                    
+                    # Update call conversion status
+                    self.call.conversion_status = 'converted'
+                    self.call.save(update_fields=['conversion_status'])
                 else:
-                    logger.error("[SCHEDULE VISIT] Missing call or lead object. Call: %s, Lead: %s", self.call, getattr(self.call, 'lead', 'None'))
+                    logger.error("[SCHEDULE DEMO] Missing call or lead object. Call: %s, Lead: %s", self.call, getattr(self.call, 'lead', 'None'))
             else:
-                logger.error("[SCHEDULE VISIT] No timestamp provided in arguments")
+                logger.error("[SCHEDULE DEMO] No timestamp provided in arguments")
         except Exception as e:
-            logger.error("Failed to schedule visit: %s", e, exc_info=True)
+            logger.error("Failed to schedule demo: %s", e, exc_info=True)
+
+    async def _handle_get_product_details(self, args: dict, call_id: str):
+        """Fetch product details and send back to OpenAI as tool output."""
+        try:
+            product_id = args.get("product_id")
+            logger.info(f"[TOOL] Fetching details for Product ID: {product_id}")
+            
+            if not product_id:
+                # If no product_id, use the current lead's product if available
+                if self.call and self.call.lead and self.call.lead.product:
+                    product_obj = self.call.lead.product
+                else:
+                    await self._send_tool_output(call_id, "Error: Product ID not provided and no product associated with the current lead.")
+                    return
+            else:
+                product_obj = await sync_to_async(Product.objects.get)(id=product_id, user=self.call.user)
+            
+            details = {
+                "title": product_obj.title,
+                "description": product_obj.description or "No description available",
+                "price_range": product_obj.price_range or "Not specified"
+            }
+            
+            logger.info(f"[TOOL] Sending product details back to OpenAI: {details}")
+            await self._send_tool_output(call_id, json.dumps(details))
+            
+        except Product.DoesNotExist:
+            logger.warning(f"[TOOL] Product {product_id} not found")
+            await self._send_tool_output(call_id, f"Error: Product with ID {product_id} not found.")
+        except Exception as e:
+            logger.error(f"[TOOL] Failed to get product details: {e}")
+            await self._send_tool_output(call_id, f"Error: Failed to fetch product details: {str(e)}")
+
+    async def _send_tool_output(self, call_id: str, content: str):
+        """Helper to send tool output back to OpenAI."""
+        if self.openai_ws and self.openai_ws.open:
+            tool_output_event = {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": content
+                }
+            }
+            await self.openai_ws.send(json.dumps(tool_output_event))
+            
+            # Request a response after providing tool output
+            await self.openai_ws.send(json.dumps({"type": "response.create"}))
 
     @sync_to_async
     def _update_call_disposition(self, reason: str, lead_status: str):
@@ -1763,7 +1792,18 @@ class RealtimeCallSession:
                     call.conversion_status = "not_interested"
                 
             call.save(update_fields=["conversion_status"])
-            logger.info("Updated call %s disposition to %s", self.call.id, call.conversion_status)
+            logger.info("Updated call %s disposition to %s", self.call_id, call.conversion_status)
+
+            # Propagate to lead
+            if call.lead:
+                lead = call.lead
+                if call.conversion_status in ["converted", "interested"]:
+                    lead.status = "converted"
+                elif call.conversion_status == "not_interested":
+                    lead.status = "rejected"
+                
+                lead.save(update_fields=["status"])
+                logger.info("Propagated lead %s status to %s", lead.id, lead.status)
         except Exception as e:
             logger.error("Failed to update call disposition: %s", e)
 
@@ -1984,7 +2024,7 @@ class RealtimeCallSession:
                 # Generate termination response
                 termination_result = generate_termination_response(
                     user_text,
-                    self.call.property_context,
+                    self.call.product_context,
                     language
                 )
                 termination_response = termination_result.get('response', 'Thank you for your time. Have a great day!')
@@ -2079,7 +2119,7 @@ class RealtimeCallSession:
             
             # Close the websocket - Twilio will retry with non-realtime TwiML
             if self.websocket.application_state != WebSocketState.DISCONNECTED:
-                await self.websocket.close(code=1006, reason="Realtime mode failed, falling back to non-realtime")
+                await self.websocket.close(code=1000, reason="Realtime mode failed, falling back to non-realtime")
         except Exception as e:
             logger.error("Error in fallback to non-realtime: %s", e)
 
@@ -2138,7 +2178,7 @@ async def realtime_call_websocket(websocket: WebSocket):
             return
         
         await websocket.accept() # Accept the connection first
-        logger.info("WebSocket connection received for call_id: %s", call_id)
+        logger.info("WebSocket connection accepted for call_id: %s", call_id)
         session = RealtimeCallSession(websocket, call_id)
         await session.start()
     except Exception as exc:

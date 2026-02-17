@@ -225,7 +225,7 @@ def detect_call_termination_fallback(user_input):
     return False
 
 
-def generate_termination_response(user_input, property_context=None, language='en'):
+def generate_termination_response(user_input, product_context=None, language='en'):
     """Generate a polite termination response"""
     try:
         # Determine the tone of the termination
@@ -250,13 +250,13 @@ def generate_termination_response(user_input, property_context=None, language='e
             # Hindi responses
             if any(word in user_input_lower for word in hindi_not_interested):
                 response = "मैं पूरी तरह समझता हूं। आज मुझसे बात करने के लिए समय निकालने के लिए धन्यवाद। "
-                response += "अगर आपका मन बदल जाए या आप किसी ऐसे व्यक्ति को जानते हैं जो हमारी संपत्तियों में रुचि रखता हो, "
+                response += "अगर आपका मन बदल जाए या आप किसी ऐसे व्यक्ति को जानते हैं जो हमारे उत्पादों में रुचि रखता हो, "
                 response += "तो कृपया संपर्क करने में संकोच न करें। आपका दिन शुभ हो!"
                 
             elif any(word in user_input_lower for word in hindi_busy):
                 response = "कोई बात नहीं! मैं समझता हूं कि आप व्यस्त हैं। "
                 response += "मुझसे बात करने के लिए समय निकालने के लिए धन्यवाद। "
-                response += "अगर आप किसी सुविधाजनक समय पर हमारी संपत्तियों के बारे में चर्चा करना चाहते हैं, "
+                response += "अगर आप किसी सुविधाजनक समय पर हमारे उत्पादों के बारे में चर्चा करना चाहते हैं, "
                 response += "तो कृपया हमसे संपर्क करने में संकोच न करें। आपका दिन शुभ हो!"
                 
             elif any(word in user_input_lower for word in hindi_goodbye):
@@ -266,19 +266,19 @@ def generate_termination_response(user_input, property_context=None, language='e
                 
             else:
                 response = "मैं समझता हूं। आज मुझसे बात करने के लिए समय निकालने के लिए धन्यवाद। "
-                response += "अगर भविष्य में हमारी संपत्तियों के बारे में कोई सवाल हो, "
+                response += "अगर भविष्य में हमारे उत्पादों के बारे में कोई सवाल हो, "
                 response += "तो कृपया हमसे संपर्क करने में संकोच न करें। आपका दिन शुभ हो!"
         elif language == 'zh':
             # Chinese responses
             if any(word in user_input_lower for word in chinese_not_interested):
                 response = "我完全理解。感谢您今天抽出时间与我交谈。 "
-                response += "如果您改变主意或认识任何可能对我们房产感兴趣的人， "
+                response += "如果您改变主意或认识任何可能对我们的产品感兴趣的人， "
                 response += "请不要犹豫与我们联系。祝您有美好的一天！"
                 
             elif any(word in user_input_lower for word in chinese_busy):
                 response = "没问题！我理解您很忙。 "
                 response += "感谢您抽出时间与我交谈。 "
-                response += "如果您想在更方便的时间讨论我们的房产， "
+                response += "如果您想在更方便的时间讨论我们的产品， "
                 response += "请随时联系我们。祝您有美好的一天！"
                 
             elif any(word in user_input_lower for word in chinese_goodbye):
@@ -288,19 +288,19 @@ def generate_termination_response(user_input, property_context=None, language='e
                 
             else:
                 response = "我理解。感谢您今天抽出时间与我交谈。 "
-                response += "如果您将来对我们的房产有任何问题， "
+                response += "如果您将来对我们的产品有任何问题， "
                 response += "请不要犹豫与我们联系。祝您有美好的一天！"
         elif language == 'fr':
             # French responses
             if any(word in user_input_lower for word in ['pas intéressé', 'pas intéressée', 'pas besoin', 'pas envie']):
                 response = "Je comprends parfaitement. Merci d'avoir pris le temps de me parler aujourd'hui. "
-                response += "Si vous changez d'avis ou connaissez quelqu'un qui pourrait être intéressé par nos propriétés, "
+                response += "Si vous changez d'avis ou connaissez quelqu'un qui pourrait être intéressé par nos produits, "
                 response += "n'hésitez pas à nous contacter. Passez une excellente journée !"
                 
             elif any(word in user_input_lower for word in ['occupé', 'occupée', 'pas maintenant', 'plus tard']):
                 response = "Pas de problème ! Je comprends que vous soyez occupé. "
                 response += "Merci d'avoir pris un moment pour me parler. "
-                response += "Si vous souhaitez discuter de nos propriétés à un moment plus opportun, "
+                response += "Si vous souhaitez discuter de nos produits à un moment plus opportun, "
                 response += "n'hésitez pas à nous recontacter. Bonne journée !"
                 
             elif any(word in user_input_lower for word in ['au revoir', 'dois y aller', 'dois partir']):
@@ -310,19 +310,19 @@ def generate_termination_response(user_input, property_context=None, language='e
                 
             else:
                 response = "Je comprends. Merci d'avoir pris le temps de me parler aujourd'hui. "
-                response += "Si vous avez des questions sur nos propriétés à l'avenir, "
+                response += "Si vous avez des questions sur nos produits à l'avenir, "
                 response += "n'hésitez pas à nous contacter. Passez une excellente journée !"
         else:
             # English responses (original)
             if any(word in user_input_lower for word in english_not_interested):
                 response = "I completely understand. Thank you for taking the time to speak with me today. "
-                response += "If you change your mind or know anyone who might be interested in our properties, "
+                response += "If you change your mind or know anyone who might be interested in our products, "
                 response += "please don't hesitate to reach out. Have a wonderful day!"
                 
             elif any(word in user_input_lower for word in english_busy):
                 response = "No problem at all! I understand you're busy. "
                 response += "Thank you for taking a moment to speak with me. "
-                response += "If you'd like to discuss our properties at a more convenient time, "
+                response += "If you'd like to discuss our products at a more convenient time, "
                 response += "please feel free to contact us. Have a great day!"
                 
             elif any(word in user_input_lower for word in english_goodbye):
@@ -332,7 +332,7 @@ def generate_termination_response(user_input, property_context=None, language='e
                 
             else:
                 response = "I understand. Thank you for taking the time to speak with me today. "
-                response += "If you have any questions about our properties in the future, "
+                response += "If you have any questions about our products in the future, "
                 response += "please don't hesitate to contact us. Have a great day!"
         
         return {

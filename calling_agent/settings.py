@@ -48,6 +48,23 @@ INSTALLED_APPS = [
     'data_management',
 ]
 
+def sanitize_cors_origin(url):
+    """Strip trailing slash and path from URL for CORS_ALLOWED_ORIGINS"""
+    if not url:
+        return url
+    
+    # Remove fragments and query params
+    url = url.split('#')[0].split('?')[0]
+    
+    # Remove path if present (after the initial http:// or https://)
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    
+    # Fallback for simple strings
+    return url.rstrip('/')
+
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
@@ -188,7 +205,7 @@ REST_FRAMEWORK = {
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
     ],
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
@@ -223,9 +240,12 @@ if FRONTEND_URL and FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
 # Add multiple frontend URLs from environment variable (comma-separated)
 if ALLOWED_FRONTEND_URLS:
     for url in ALLOWED_FRONTEND_URLS.split(','):
-        url = url.strip()
+        url = sanitize_cors_origin(url.strip())
         if url and url not in CORS_ALLOWED_ORIGINS:
             CORS_ALLOWED_ORIGINS.append(url)
+
+# Sanitize existing origins just in case
+CORS_ALLOWED_ORIGINS = [sanitize_cors_origin(url) for url in CORS_ALLOWED_ORIGINS]
 
 # Allow all origins if explicitly set (for development/testing)
 CORS_ALLOW_ALL_ORIGINS = config('CORS_ALLOW_ALL_ORIGINS', default=False, cast=bool)

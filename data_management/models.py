@@ -4,35 +4,21 @@ from django.contrib.auth import get_user_model
 User = get_user_model()
 
 
-class Property(models.Model):
-    PROPERTY_TYPE_CHOICES = [
-        ('apartment', 'Apartment'),
-        ('villa', 'Villa'),
-        ('plot', 'Plot'),
-        ('commercial', 'Commercial'),
-        ('office', 'Office'),
-        ('shop', 'Shop'),
-    ]
-    
-    name = models.CharField(max_length=200)
-    property_type = models.CharField(max_length=20, choices=PROPERTY_TYPE_CHOICES)
-    location = models.CharField(max_length=300)
-    price = models.DecimalField(max_digits=12, decimal_places=2)
-    area = models.CharField(max_length=100, help_text="e.g., 1200 sq ft, 2 BHK")
+class Product(models.Model):
+    title = models.CharField(max_length=200)
     description = models.TextField(blank=True, null=True)
-    amenities = models.TextField(blank=True, null=True, help_text="Comma-separated list of amenities")
-    images = models.JSONField(default=list, blank=True, help_text="List of image URLs")
+    price_range = models.CharField(max_length=100, blank=True, null=True, help_text="Estimated price range for the product")
     is_active = models.BooleanField(default=True)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='properties')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='products')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
     class Meta:
         ordering = ['-created_at']
-        verbose_name_plural = 'Properties'
+        verbose_name_plural = 'Products'
     
     def __str__(self):
-        return f"{self.name} - {self.location}"
+        return f"{self.title}"
 
 
 class Lead(models.Model):
@@ -55,7 +41,7 @@ class Lead(models.Model):
     name = models.CharField(max_length=100)
     phone_number = models.CharField(max_length=20)
     product_interested = models.CharField(max_length=200, blank=True, null=True)  # Keep for backward compatibility
-    property = models.ForeignKey(Property, on_delete=models.CASCADE, related_name='leads', null=True, blank=True)
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='leads', null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     preferred_language = models.CharField(max_length=5, choices=LANGUAGE_CHOICES, default='en', help_text="Preferred language for calling")
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='leads')
@@ -82,7 +68,7 @@ class Lead(models.Model):
         ordering = ['-created_at']
     
     def __str__(self):
-        return f"{self.name} - {self.property.name}"
+        return f"{self.name} - {self.product.title if self.product else 'No Product'}"
 
 
 class CSVUpload(models.Model):

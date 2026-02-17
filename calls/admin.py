@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Call, CallAnalytics, BotSettings
+from .models import Call, CallAnalytics, BotSettings, ProductDemo
 
 
 @admin.register(Call)
@@ -20,7 +20,7 @@ class CallAdmin(admin.ModelAdmin):
             'classes': ('collapse',)
         }),
         ('Context & Callback', {
-            'fields': ('property_context', 'callback_state', 'callback_scheduled_time'),
+            'fields': ('product_context', 'callback_state', 'callback_scheduled_time'),
             'classes': ('collapse',)
         }),
         ('Conversion', {
@@ -55,7 +55,7 @@ class BotSettingsAdmin(admin.ModelAdmin):
         ('Message Settings', {
             'fields': (
                 'greeting_message',
-                'greeting_english', 'greeting_hindi', 'greeting_chinese',
+                'greeting_english', 'greeting_hindi', 'greeting_chinese', 'greeting_french',
             )
         }),
         ('Twilio Credentials', {
@@ -72,3 +72,12 @@ class BotSettingsAdmin(admin.ModelAdmin):
         }),
     )
     ordering = ['-updated_at']
+
+
+@admin.register(ProductDemo)
+class ProductDemoAdmin(admin.ModelAdmin):
+    list_display = ['lead_name', 'product_title', 'scheduled_at', 'status', 'user']
+    list_filter = ['status', 'scheduled_at', 'user']
+    search_fields = ['lead_name', 'lead_phone', 'product_title', 'notes']
+    readonly_fields = ['created_at']
+    ordering = ['-scheduled_at']

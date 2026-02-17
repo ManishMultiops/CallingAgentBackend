@@ -21,8 +21,8 @@ def calculate_lead_score(lead):
     """
     score = 0
     
-    # Property match factor (0-30 points)
-    if lead.property:
+    # Product match factor (0-30 points)
+    if lead.product:
         score += 30
     elif lead.product_interested:
         score += 15
@@ -52,10 +52,10 @@ def calculate_lead_score(lead):
     elif lead.preferred_budget_range or lead.preferred_locations:
         score += 10
     
-    # Visit scheduled factor (0-10 points)
-    if hasattr(lead, 'visit_appointments'):
-        scheduled_visits = lead.visit_appointments.filter(status='scheduled').count()
-        if scheduled_visits > 0:
+    # Demo scheduled factor (0-10 points)
+    if hasattr(lead, 'product_demos'):
+        scheduled_demos = lead.product_demos.filter(status='scheduled').count()
+        if scheduled_demos > 0:
             score += 10
     
     return min(100, score)
@@ -226,10 +226,10 @@ def extract_lead_preferences(transcription, lead):
         prompt = f"""
         Extract structured information from this phone call conversation about the customer's preferences.
         Return a JSON object with these fields:
-        - budget_range: Estimated budget range (e.g., "₹50L - ₹1Cr")
+        - budget_range: Estimated budget range
         - preferred_locations: Array of preferred locations mentioned
         - timeline: When they want to buy/move (e.g., "within 3 months")
-        - property_requirements: Array of requirements (e.g., ["3 BHK", "gym", "pool"])
+        - product_requirements: Array of requirements (e.g., ["3 BHK", "gym", "pool"])
         - concerns: Array of concerns raised
         
         If a field is not mentioned, use null or empty array.
@@ -259,12 +259,12 @@ def extract_lead_preferences(transcription, lead):
         if preferences.get('timeline'):
             lead.timeline_preference = preferences['timeline']
         
-        if preferences.get('property_requirements') or preferences.get('concerns'):
+        if preferences.get('product_requirements') or preferences.get('concerns'):
             if not lead.extracted_preferences:
                 lead.extracted_preferences = {}
             
-            if preferences.get('property_requirements'):
-                lead.extracted_preferences['requirements'] = preferences['property_requirements']
+            if preferences.get('product_requirements'):
+                lead.extracted_preferences['requirements'] = preferences['product_requirements']
             if preferences.get('concerns'):
                 lead.extracted_preferences['concerns'] = preferences['concerns']
         

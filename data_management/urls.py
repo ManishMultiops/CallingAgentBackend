@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 from . import views
 
 router = DefaultRouter()
-router.register(r'properties', views.PropertyViewSet)
+router.register(r'products', views.ProductViewSet)
 router.register(r'leads', views.LeadViewSet)
 router.register(r'csv-uploads', views.CSVUploadViewSet)
 

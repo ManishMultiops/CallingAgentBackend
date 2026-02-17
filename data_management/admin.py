@@ -1,26 +1,18 @@
 from django.contrib import admin
-from .models import Property, Lead, CSVUpload
+from .models import Product, Lead, CSVUpload
 
 
-@admin.register(Property)
-class PropertyAdmin(admin.ModelAdmin):
-    list_display = ['name', 'property_type', 'location', 'price', 'area', 'is_active', 'user', 'created_at']
-    list_filter = ['property_type', 'is_active', 'created_at', 'user']
-    search_fields = ['name', 'location', 'description']
-    list_editable = ['is_active']
+@admin.register(Product)
+class ProductAdmin(admin.ModelAdmin):
+    list_display = ['title', 'user', 'created_at']
+    list_filter = ['created_at', 'user']
+    search_fields = ['title', 'description']
     fieldsets = (
         ('Basic Information', {
-            'fields': ('name', 'property_type', 'location', 'user')
+            'fields': ('title', 'user')
         }),
         ('Details', {
-            'fields': ('price', 'area', 'description', 'amenities')
-        }),
-        ('Media', {
-            'fields': ('images',),
-            'classes': ('collapse',)
-        }),
-        ('Status', {
-            'fields': ('is_active',)
+            'fields': ('description',)
         }),
     )
     ordering = ['-created_at']
@@ -28,16 +20,16 @@ class PropertyAdmin(admin.ModelAdmin):
 
 @admin.register(Lead)
 class LeadAdmin(admin.ModelAdmin):
-    list_display = ['name', 'phone_number', 'property', 'status', 'scheduled_call_at', 'scheduled_call_processed', 'user', 'created_at']
-    list_filter = ['status', 'created_at', 'user', 'property__property_type', 'scheduled_call_processed']
+    list_display = ['name', 'phone_number', 'product', 'status', 'scheduled_call_at', 'scheduled_call_processed', 'user', 'created_at']
+    list_filter = ['status', 'created_at', 'user', 'scheduled_call_processed']
     search_fields = ['name', 'phone_number', 'product_interested']
     list_editable = ['status']
     fieldsets = (
         ('Lead Information', {
             'fields': ('name', 'phone_number', 'user', 'status')
         }),
-        ('Property Interest', {
-            'fields': ('property', 'product_interested')
+        ('Product Interest', {
+            'fields': ('product', 'product_interested')
         }),
         ('Scheduled Calling', {
             'fields': ('scheduled_call_at', 'scheduled_call_processed')

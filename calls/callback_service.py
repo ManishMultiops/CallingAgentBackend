@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 User = get_user_model()
 
 
-def schedule_callback(original_lead, scheduled_time, property_context=None):
+def schedule_callback(original_lead, scheduled_time, product_context=None):
     """Schedule a callback by creating a new lead"""
     try:
         # Check if scheduled_time is None

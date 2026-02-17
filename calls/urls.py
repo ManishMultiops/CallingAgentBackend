@@ -7,7 +7,7 @@ router = DefaultRouter()
 router.register(r'calls', views.CallViewSet)
 router.register(r'analytics', views.CallAnalyticsViewSet)
 router.register(r'bot-settings', views.BotSettingsViewSet, basename='botsettings')
-router.register(r'visits', views.VisitAppointmentViewSet, basename='visits')
+router.register(r'demos', views.ProductDemoViewSet, basename='demos')
 
 urlpatterns = [
     path('', include(router.urls)),

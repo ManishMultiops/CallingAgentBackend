@@ -11,6 +11,7 @@ from .models import Call
 from data_management.models import Lead
 from .callback_service import get_pending_callbacks, mark_callback_completed
 from django.utils import timezone
+from django.core.files.base import ContentFile
 from data_management.models import Lead
 
 
@@ -258,7 +259,11 @@ def process_call_recording(call_id, recording_url):
         # Download recording
         response = requests.get(recording_url)
         if response.status_code == 200:
-            # Save to temporary file
+            # Save recording to local file field
+            file_name = f"recording_{call_id}.wav"
+            call.recording_file.save(file_name, ContentFile(response.content), save=False)
+            
+            # Save to temporary file for Whisper processing
             with tempfile.NamedTemporaryFile(delete=False, suffix='.wav') as temp_file:
                 temp_file.write(response.content)
                 temp_file_path = temp_file.name
@@ -393,25 +398,20 @@ def process_scheduled_callbacks():
                 # Create a new call for the callback
                 import json
                 
-                # Properly serialize property context from callback_lead.property
-                property_context = None
-                if callback_lead.property:
-                    property_obj = callback_lead.property
-                    property_context = json.dumps({
-                        'name': property_obj.name,
-                        'location': property_obj.location or '',
-                        'property_type': property_obj.property_type or '',
-                        'price': str(property_obj.price) if property_obj.price else '',
-                        'area': property_obj.area or '',
-                        'description': property_obj.description or '',
-                        'amenities': property_obj.amenities or ''
+                # Properly serialize product context from callback_lead.product
+                product_context = None
+                if callback_lead.product:
+                    product_obj = callback_lead.product
+                    product_context = json.dumps({
+                        'title': product_obj.title,
+                        'description': product_obj.description or '',
                     })
                 
                 call = Call.objects.create(
                     lead=callback_lead,
                     user=callback_lead.user,
                     status='initiated',
-                    property_context=property_context
+                    product_context=product_context
                 )
                 
                 # Initiate the callback call
@@ -478,25 +478,20 @@ def process_scheduled_lead_calls():
                 from .models import Call
                 import json
                 
-                # Properly serialize property context from lead.property
-                property_context = None
-                if lead.property:
-                    property_obj = lead.property
-                    property_context = json.dumps({
-                        'name': property_obj.name,
-                        'location': property_obj.location or '',
-                        'property_type': property_obj.property_type or '',
-                        'price': str(property_obj.price) if property_obj.price else '',
-                        'area': property_obj.area or '',
-                        'description': property_obj.description or '',
-                        'amenities': property_obj.amenities or ''
+                # Properly serialize product context from lead.product
+                product_context = None
+                if lead.product:
+                    product_obj = lead.product
+                    product_context = json.dumps({
+                        'title': product_obj.title,
+                        'description': product_obj.description or '',
                     })
                 
                 call = Call.objects.create(
                     lead=lead,
                     user=lead.user,
                     status='initiated',
-                    property_context=property_context
+                    product_context=product_context
                 )
 
                 result = initiate_call_task(call.id)

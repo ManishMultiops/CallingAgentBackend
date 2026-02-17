@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Call, CallAnalytics, BotSettings, VisitAppointment
+from .models import Call, CallAnalytics, BotSettings, ProductDemo
 from data_management.serializers import LeadSerializer
 
 
@@ -10,7 +10,7 @@ class CallSerializer(serializers.ModelSerializer):
     class Meta:
         model = Call
         fields = '__all__'
-        read_only_fields = ('user', 'started_at', 'ended_at', 'duration', 'recording_url', 'transcription', 'call_summary')
+        read_only_fields = ('user', 'started_at', 'ended_at', 'duration', 'recording_url', 'recording_file', 'transcription', 'call_summary')
 
     def create(self, validated_data):
         validated_data['user'] = self.context['request'].user
@@ -39,17 +39,11 @@ class BotSettingsSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
 
-class VisitAppointmentSerializer(serializers.ModelSerializer):
-    lead_name = serializers.CharField(source='lead.name', read_only=True)
-    property_name = serializers.SerializerMethodField()
-
+class ProductDemoSerializer(serializers.ModelSerializer):
     class Meta:
-        model = VisitAppointment
-        fields = ['id', 'lead', 'lead_name', 'property_name', 'scheduled_at', 'status', 'notes', 'created_at']
-        read_only_fields = ['id', 'created_at', 'lead_name', 'property_name']
-
-    def get_property_name(self, obj):
-        try:
-            return obj.lead.property.name if obj.lead and obj.lead.property else None
-        except Exception:
-            return None
+        model = ProductDemo
+        fields = [
+            'id', 'lead', 'lead_name', 'lead_phone', 'product_title', 
+            'scheduled_at', 'status', 'notes', 'created_at'
+        ]
+        read_only_fields = ['id', 'created_at']

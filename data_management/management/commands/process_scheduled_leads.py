@@ -27,7 +27,7 @@ class Command(BaseCommand):
                     lead=lead,
                     user=lead.user,
                     status='initiated',
-                    property_context=lead.property.__dict__ if lead.property else None
+                    product_context=lead.product.__dict__ if lead.product else None
                 )
                 result = initiate_call_task(call.id)
                 if "Call initiated" in result:

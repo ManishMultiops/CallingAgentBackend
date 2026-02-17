@@ -1,0 +1,39 @@
+# Version Control
+.git/
+.github/
+
+# Environment Variables
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+.env/
+
+# Data
+*.sqlite3
+db.sqlite3
+*.db
+media/
+
+# Node
+node_modules/
+
+# Logs
+*.log
+logs/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# OS
+.DS_Store
+.vscode/
+.idea/

@@ -1,10 +1,10 @@
 from rest_framework import serializers
-from .models import Property, Lead, CSVUpload
+from .models import Product, Lead, CSVUpload
 
 
-class PropertySerializer(serializers.ModelSerializer):
+class ProductSerializer(serializers.ModelSerializer):
     class Meta:
-        model = Property
+        model = Product
         fields = '__all__'
         read_only_fields = ('user', 'created_at', 'updated_at')
 
@@ -14,8 +14,8 @@ class PropertySerializer(serializers.ModelSerializer):
 
 
 class LeadSerializer(serializers.ModelSerializer):
-    property = PropertySerializer(read_only=True)
-    property_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    product = ProductSerializer(read_only=True)
+    product_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     
     class Meta:
         model = Lead
@@ -24,29 +24,27 @@ class LeadSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data['user'] = self.context['request'].user
-        # Handle property assignment during creation
-        if 'property_id' in validated_data:
-            property_id = validated_data.pop('property_id')
-            if property_id:
-                from .models import Property
+        # Handle product assignment during creation
+        if 'product_id' in validated_data:
+            product_id = validated_data.pop('product_id')
+            if product_id:
                 try:
-                    validated_data['property'] = Property.objects.get(id=property_id, user=self.context['request'].user)
-                except Property.DoesNotExist:
-                    pass  # Property not found, leave as None
+                    validated_data['product'] = Product.objects.get(id=product_id, user=self.context['request'].user)
+                except Product.DoesNotExist:
+                    pass  # Product not found, leave as None
         return super().create(validated_data)
     
     def update(self, instance, validated_data):
-        # Handle property assignment during update
-        if 'property_id' in validated_data:
-            property_id = validated_data.pop('property_id')
-            if property_id:
-                from .models import Property
+        # Handle product assignment during update
+        if 'product_id' in validated_data:
+            product_id = validated_data.pop('product_id')
+            if product_id:
                 try:
-                    validated_data['property'] = Property.objects.get(id=property_id, user=self.context['request'].user)
-                except Property.DoesNotExist:
-                    validated_data['property'] = None
+                    validated_data['product'] = Product.objects.get(id=product_id, user=self.context['request'].user)
+                except Product.DoesNotExist:
+                    validated_data['product'] = None
             else:
-                validated_data['property'] = None
+                validated_data['product'] = None
         return super().update(instance, validated_data)
 
 

@@ -38,8 +38,7 @@ application = Starlette(
     routes=[
         WebSocketRoute(
             "/api/calls/realtime/{call_id}/", 
-            realtime_call_websocket,
-            middleware=websocket_middleware
+            realtime_call_websocket
         ),
         Mount("/", app=django_asgi_app),
     ]

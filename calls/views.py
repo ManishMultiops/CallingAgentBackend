@@ -3,10 +3,11 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
 from django.db.models import Count, Sum, Avg, Q
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from datetime import datetime, timedelta
-from .models import Call, CallAnalytics, BotSettings, VisitAppointment
-from .serializers import CallSerializer, CallAnalyticsSerializer, BotSettingsSerializer, VisitAppointmentSerializer
+from .models import Call, CallAnalytics, BotSettings, ProductDemo
+from .serializers import CallSerializer, CallAnalyticsSerializer, BotSettingsSerializer, ProductDemoSerializer
 from data_management.models import Lead
 from .tasks import initiate_call_task
 
@@ -16,7 +17,11 @@ class CallViewSet(viewsets.ModelViewSet):
     queryset = Call.objects.all()
     
     def get_queryset(self):
-        return Call.objects.filter(user=self.request.user)
+        queryset = Call.objects.filter(user=self.request.user)
+        lead_id = self.request.query_params.get('lead_id')
+        if lead_id:
+            queryset = queryset.filter(lead_id=lead_id)
+        return queryset
     
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -24,28 +29,23 @@ class CallViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def initiate_call(self, request):
         lead_id = request.data.get('lead_id')
-        property_context = request.data.get('property_context')
+        product_context = request.data.get('product_context')
         
         if not lead_id:
             return Response({'error': 'lead_id is required'}, status=status.HTTP_400_BAD_REQUEST)
         
         try:
-            lead = Lead.objects.select_related('property').get(id=lead_id, user=request.user)
+            lead = Lead.objects.select_related('product').get(id=lead_id, user=request.user)
         except Lead.DoesNotExist:
             return Response({'error': 'Lead not found'}, status=status.HTTP_404_NOT_FOUND)
         
-        # If property_context not provided, extract from lead.property (selected property)
-        if not property_context and lead.property:
+        # If product_context not provided, extract from lead.product (selected product)
+        if not product_context and lead.product:
             import json
-            property_obj = lead.property
-            property_context = json.dumps({
-                'name': property_obj.name,
-                'location': property_obj.location or '',
-                'property_type': property_obj.property_type or '',
-                'price': str(property_obj.price) if property_obj.price else '',
-                'area': property_obj.area or '',
-                'description': property_obj.description or '',
-                'amenities': property_obj.amenities or ''
+            product_obj = lead.product
+            product_context = json.dumps({
+                'title': product_obj.title,
+                'description': product_obj.description or ''
             })
         
         # Create call record
@@ -53,7 +53,7 @@ class CallViewSet(viewsets.ModelViewSet):
             lead=lead,
             user=request.user,
             status='initiated',
-            property_context=property_context
+            product_context=product_context
         )
         
         # Start the call directly (without Celery)
@@ -63,6 +63,12 @@ class CallViewSet(viewsets.ModelViewSet):
         
         try:
             logger.info(f"Attempting to initiate call {call.id} for lead {lead.name} ({lead.phone_number})")
+            
+            # Set lead status to in_progress
+            lead.status = 'in_progress'
+            lead.save(update_fields=['status'])
+            logger.info(f"Updated lead {lead.id} status to 'in_progress'")
+            
             result = initiate_call_task(call.id)
             logger.info(f"Call initiation result: {result}")
             
@@ -94,8 +100,8 @@ class CallViewSet(viewsets.ModelViewSet):
     
     @action(detail=False, methods=['get'])
     def analytics(self, request):
-        # Get all calls (not filtered by user for analytics)
-        queryset = Call.objects.all()
+        # Filter calls by current user for analytics
+        queryset = Call.objects.filter(user=request.user)
         
         # Get date range
         days = int(request.GET.get('days', 30))
@@ -122,9 +128,9 @@ class CallViewSet(viewsets.ModelViewSet):
             avg_duration=Avg('duration')
         )['avg_duration'] or 0
         
-        # Daily breakdown
-        daily_stats = queryset.extra(
-            select={'day': 'date(started_at)'}
+        # Daily breakdown using TruncDate for better cross-DB support (Postgres/SQLite)
+        daily_stats = queryset.annotate(
+            day=TruncDate('started_at')
         ).values('day').annotate(
             total=Count('id'),
             completed=Count('id', filter=Q(status='completed')),
@@ -352,13 +358,13 @@ class BotSettingsViewSet(viewsets.ModelViewSet):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-class VisitAppointmentViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = VisitAppointmentSerializer
-    queryset = VisitAppointment.objects.all()
+class ProductDemoViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = ProductDemoSerializer
+    queryset = ProductDemo.objects.all()
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         """Filter visits by the current user"""
         if self.request.user.is_authenticated:
-            return VisitAppointment.objects.filter(user=self.request.user)
-        return VisitAppointment.objects.none()
+            return ProductDemo.objects.filter(user=self.request.user)
+        return ProductDemo.objects.none()
