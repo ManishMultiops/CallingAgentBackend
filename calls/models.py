@@ -125,7 +125,19 @@ class BotSettings(models.Model):
         ('Polly.Lea-Neural', 'Lea (Neural) - French Female'),
     ]
     
+    PROVIDER_CHOICES = [
+        ('openai', 'OpenAI Realtime'),
+        ('deepgram', 'Deepgram + GPT-4o-mini'),
+        ('sarvam', 'Sarvam AI + GPT-4o-mini'),
+    ]
+    
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='bot_settings')
+    voice_provider = models.CharField(
+        max_length=20,
+        choices=PROVIDER_CHOICES,
+        default='openai',
+        help_text="Voice provider engine to use for calls"
+    )
     bot_voice = models.CharField(
         max_length=50, 
         choices=VOICE_CHOICES, 
@@ -157,10 +169,12 @@ class BotSettings(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     # Per-user credentials (required for multi-user setup)
-    twilio_account_sid = models.CharField(max_length=128, default='', help_text="User-specific Twilio Account SID")
-    twilio_auth_token = models.CharField(max_length=128, default='', help_text="User-specific Twilio Auth Token")
-    twilio_phone_number = models.CharField(max_length=32, default='', help_text="User-specific Twilio Phone Number")
-    openai_api_key = models.CharField(max_length=256, default='', help_text="User-specific OpenAI API Key")
+    twilio_account_sid = models.CharField(max_length=128, default='', blank=True, help_text="User-specific Twilio Account SID")
+    twilio_auth_token = models.CharField(max_length=128, default='', blank=True, help_text="User-specific Twilio Auth Token")
+    twilio_phone_number = models.CharField(max_length=32, default='', blank=True, help_text="User-specific Twilio Phone Number")
+    openai_api_key = models.CharField(max_length=256, default='', blank=True, help_text="User-specific OpenAI API Key")
+    deepgram_api_key = models.CharField(max_length=256, default='', blank=True, help_text="User-specific Deepgram API Key")
+    sarvam_api_key = models.CharField(max_length=256, default='', blank=True, help_text="User-specific Sarvam AI API Key")
     
     class Meta:
         verbose_name = "Bot Settings"

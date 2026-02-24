@@ -28,10 +28,11 @@ class BotSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = BotSettings
         fields = [
+            'voice_provider',
             'bot_voice',
             'greeting_message', 'greeting_english', 'greeting_hindi', 'greeting_chinese', 'greeting_french',
             'twilio_account_sid', 'twilio_auth_token', 'twilio_phone_number',
-            'openai_api_key'
+            'openai_api_key', 'deepgram_api_key', 'sarvam_api_key'
         ]
     
     def create(self, validated_data):

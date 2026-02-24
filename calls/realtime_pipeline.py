@@ -26,13 +26,12 @@ from websockets.client import connect as ws_connect
 
 from django.conf import settings
 
-from .models import BotSettings, Call, ProductDemo
-from data_management.models import Product
-from .product_agent import validate_product_context
-from .question_confidence import validate_question_relevance, get_clarification_message
-from .callback_service import schedule_callback
-from django.utils import timezone
-from dateutil import parser as date_parser
+from .realtime_utils import (
+    LANGUAGE_CONFIG, _normalize_language, build_session_instructions,
+    _load_call, _load_bot_settings, _parse_product_context,
+    _append_transcription
+)
+from .providers.factory import ProviderFactory
 
 logger = logging.getLogger(__name__)
 
@@ -68,353 +67,7 @@ TWILIO_SAMPLE_RATE = 8000
 SAMPLE_WIDTH = 2  # 16-bit linear PCM
 CHANNELS = 1
 
-LANGUAGE_CONFIG = {
-    "en": {
-        "label": "English",
-        # "fallback_unknown": (
-        #     "I'm sorry, I don't have that information available. I can tell you about the property's "
-        #     "location, price, amenities, and features. Is there something specific about this property you'd like to know?"
-        # ),
-        "fallback_unrelated": (
-            "I'm sorry, I'm here to help you with information about this product. Is there something specific about the product you'd like to know?"
-        ),
-        "fallback_clarify": (
-            "I'm sorry, I didn't quite catch that. Could you please repeat or rephrase your question?"
-        ),
-        "clarify_rule": (
-            "Only ask the caller to repeat themselves if the audio is unclear or silent. If the question is understood, answer it directly."
-        ),
-        "voice_hint": "Speak naturally. You MUST use fillers like 'hmm', 'ah', 'umm', 'okay' frequently to sound human. Do not speak perfectly. Pause slightly while thinking.",
-        "voice": "verse",
-    },
-    "hi": {
-        "label": "Hindi",
-        "fallback_unknown": (
-            "माफ करें, मेरे पास यह जानकारी उपलब्ध नहीं है। मैं आपको उत्पाद के विवरण, मूल्य और विशेषताओं के बारे में बता सकती हूं। क्या इस उत्पाद के बारे में कुछ विशिष्ट जानना चाहेंगे?"
-        ),
-        "fallback_unrelated": (
-            "माफ करें, मैं यहां इस उत्पाद के बारे में जानकारी देने के लिए हूं। क्या आप उत्पाद के बारे में कुछ विशिष्ट जानना चाहेंगे?"
-        ),
-        "fallback_clarify": (
-            "माफ करें, मैंने वह ठीक से नहीं सुना। क्या आप कृपया अपना प्रश्न दोहरा या दोबारा कह सकते हैं?"
-        ),
-        "clarify_rule": (
-            "केवल तब ही कॉलर से दोहराने के लिए कहें जब ऑडियो अस्पष्ट या मौन हो। यदि प्रश्न समझ में आ जाए, तो सीधे उत्तर दें।"
-        ),
-        "voice_hint": "बातचीत बिल्कुल स्वाभाविक करें। बीच-बीच में 'हम्म', 'अच्छा', 'जी...', 'मतलब' जैसे शब्दों का प्रयोग जरूर करें। मशीनी न लगें। IMPORTANT: You are a FEMALE agent. Always use FEMALE grammatical forms (e.g., 'karti hu', 'aaungi', 'bataungi', 'kar rahi hu') instead of male forms ('karta hu', 'kar raha hu'). NEVER say 'kar raha hu'.",
-        "voice": "sage",  # Sage is sharper/lighter than Coral
-    },
-    "zh": {
-        "label": "Chinese",
-        "fallback_unknown": (
-            "抱歉，我没有这些信息。我可以告诉您产品的价格、描述和特点。您想了解这个产品的什么具体信息吗？"
-        ),
-        "fallback_unrelated": (
-            "抱歉，我在这里是为了帮您了解这个产品的信息。您想了解这个产品的什么具体信息吗？"
-        ),
-        "fallback_clarify": (
-            "抱歉，我没听清楚。您能再说一遍或者换一种方式表达吗？"
-        ),
-        "clarify_rule": (
-            "只有在音频不清晰或静音时，才请来电者重复。如果理解了问题，就直接回答。"
-        ),
-        "voice_hint": "说话要自然，像真人一样。必须使用“嗯”、“啊”、“那个”、“好的”等语气词。不要说得太完美。",
-        "voice": "sage",  # Sage is often good for Asian languages
-    },
-    "fr": {
-        "label": "French",
-        "fallback_unknown": (
-            "Je suis désolé, je n'ai pas cette information disponible. Je peux vous renseigner sur le prix du produit, sa description et ses caractéristiques. Y a-t-il quelque chose de spécifique que vous aimeriez savoir ?"
-        ),
-        "fallback_unrelated": (
-            "Je suis désolé, je suis ici pour vous aider avec les informations sur ce produit. Y a-t-il quelque chose de spécifique que vous aimeriez savoir ?"
-        ),
-        "fallback_clarify": (
-            "Je suis désolé, je n'ai pas bien compris. Pourriez-vous répéter ou reformuler votre question ?"
-        ),
-        "clarify_rule": (
-            "Demandez à l'interlocuteur de répéter uniquement si l'audio est peu clair ou silencieux. Si la question est comprise, répondez-y directement."
-        ),
-        "voice_hint": "Parlez naturellement. Vous DEVEZ utiliser des mots de remplissage comme 'euh', 'ah', 'd'accord' fréquemment pour paraître humain. Ne parlez pas parfaitement. Marquez de légères pauses pendant que vous réfléchissez. IMPORTANT: Répondez TOUJOURS en français, même si l'utilisateur pose une question en anglais.",
-        "voice": "coral",
-    },
-}
-
-
-def _normalize_language(raw_language: Optional[str]) -> str:
-    """Map database language value to one of the supported language keys."""
-    if not raw_language:
-        return "en"
-    normalized = raw_language.strip().lower()
-    if normalized in LANGUAGE_CONFIG:
-        return normalized
-    if normalized.startswith("en"):
-        return "en"
-    if normalized.startswith("hi") or "hindi" in normalized:
-        return "hi"
-    if normalized.startswith("zh") or "chinese" in normalized or normalized.startswith("cn") or normalized.startswith("chi"):
-        return "zh"
-    if normalized.startswith("fr") or "french" in normalized or normalized.startswith("fre"):
-        return "fr"
-    return "en"
-
-
-@sync_to_async
-def _load_call(call_id: str) -> Call:
-    return (
-        Call.objects.select_related("lead", "lead__product", "user")
-        .filter(id=call_id)
-        .first()
-    )
-
-
-@sync_to_async
-def _load_bot_settings(user_id) -> Optional[BotSettings]:
-    try:
-        return BotSettings.objects.get(user_id=user_id)
-    except BotSettings.DoesNotExist:
-        return None
-
-
-@sync_to_async
-def _append_transcription(call_id: str, role: str, text: str) -> None:
-    if not text:
-        return
-    call = Call.objects.filter(id=call_id).first()
-    if not call:
-        return
-    if not call.transcription:
-        call.transcription = ""
-    call.transcription += f"{role}: {text.strip()}\n"
-    call.save(update_fields=["transcription"])
-
-
-def _parse_product_context(raw_context) -> Optional[dict]:
-    if not raw_context:
-        return None
-    if isinstance(raw_context, dict):
-        return raw_context
-    try:
-        return json.loads(raw_context)
-    except (TypeError, ValueError, json.JSONDecodeError):
-        try:
-            # Fallback to literal evaluation (input controlled by us)
-            return eval(raw_context)
-        except Exception:  # pylint: disable=broad-except
-            return None
-
-
-async def build_session_instructions(call: Call) -> str:
-    """Generate system instructions for the realtime agent based on call context,
-    mirroring the non-realtime prompt structure (facts + strict rules)."""
-    lead = getattr(call, "lead", None)
-    product_block = ""
-    current_product_title = ""
-
-    # First, try to get product from Lead model (call.lead.product) - this is the selected product
-    product_obj = None
-    if lead:
-        logger.info("Lead found for call %s: %s (ID: %s)", call.id, lead.name, lead.id)
-        if hasattr(lead, "product"):
-            logger.info("Lead has 'product' attribute for call %s", call.id)
-            if lead.product:
-                try:
-                    product_obj = lead.product
-                    current_product_title = product_obj.title.lower()
-                    logger.info("✓ Using product from Lead model for call %s: %s (ID: %s)", 
-                              call.id, product_obj.title, product_obj.id)
-                except Exception as e:
-                    logger.error("✗ Error accessing lead.product for call %s: %s", call.id, e)
-            else:
-                logger.warning("✗ Lead.product is None for call %s (lead ID: %s)", call.id, lead.id)
-        else:
-            logger.warning("✗ Lead does not have 'product' attribute for call %s", call.id)
-    else:
-        logger.warning("✗ No lead found for call %s", call.id)
-    
-    # If no product from Lead, try product_context (JSON string) as fallback
-    if not product_obj:
-        product_context = _parse_product_context(call.product_context)
-        logger.info("Building session instructions for call %s. Product context type: %s, value: %s", 
-                    call.id, type(call.product_context), str(call.product_context)[:100] if call.product_context else "None")
-        
-        if product_context and validate_product_context(product_context):
-            logger.info("Product context validated for call %s: %s", call.id, product_context.get("title", "Unknown"))
-            title = product_context.get("title", "Product")
-            current_product_title = title.lower()
-            description = product_context.get("description", "No description available")
-
-            product_block = (
-                "SPECIFIC PRODUCT INFORMATION (USE THIS EXACT DATA):\n"
-                f"- Product Title: {title}\n"
-                f"- Description: {description}\n\n"
-                "IMPORTANT: When answering questions about this product, ALWAYS use the exact information provided above. Do not make up or generalize information."
-            )
-        else:
-            logger.warning("No valid product context found for call %s. Product context: %s", 
-                          call.id, str(call.product_context)[:200] if call.product_context else "None")
-            # Set product_block to error message if no valid context found
-            product_block = "ERROR: No product information available. If user asks about product details, inform them that product information is temporarily unavailable and you cannot provide specific details."
-    else:
-        # Use product from Lead model (selected product)
-        try:
-            # Build comprehensive product block with all available information
-            product_details = []
-            product_details.append(f"Product Title: {product_obj.title}")
-            
-            if product_obj.description:
-                product_details.append(f"Description: {product_obj.description}")
-            else:
-                product_details.append("Description: No description available")
-
-            if hasattr(product_obj, 'price_range') and product_obj.price_range:
-                product_details.append(f"Price Range: {product_obj.price_range}")
-            
-            product_block = (
-                "SPECIFIC PRODUCT INFORMATION (USE THIS EXACT DATA):\n"
-                + "\n".join([f"- {detail}" for detail in product_details])
-                + "\n\n"
-                + "IMPORTANT: When answering questions about this product, ALWAYS use the exact information provided above. Do not make up or generalize information."
-            )
-            
-            logger.info("✓ Product block created from Lead.product for call %s: %s", call.id, product_obj.title)
-        except Exception as e:
-            logger.error("✗ Error building product block from Lead.product for call %s: %s", call.id, e)
-            import traceback
-            logger.error("Traceback: %s", traceback.format_exc())
-            product_block = "ERROR: Could not load product information. Please inform the user that product details are temporarily unavailable."
-
-    # Ensure product_block is never empty - set default if still empty
-    if not product_block or product_block.strip() == "":
-        logger.error("✗ Product block is empty for call %s - setting error message", call.id)
-        product_block = "ERROR: No product information available. If user asks about product details, inform them that product information is temporarily unavailable and you cannot provide specific details."
-    
-    greeting_name = lead.name if lead and lead.name else "there"
-    company_name = getattr(call.user, "company_name", "our company") if call.user else "our company"
-    product_interest = getattr(lead, "product_interested", "products") if lead else "products"
-    language = _normalize_language(getattr(lead, "preferred_language", "en"))
-
-    # Include brief conversation history (last few lines) to maintain context
-    history_block = ""
-    try:
-        if call.transcription:
-            lines = [ln for ln in call.transcription.strip().splitlines() if ln]
-            history_text = "\n".join(lines[-6:])
-            if history_text:
-                history_block = f"CONVERSATION HISTORY (most recent last):\n{history_text}\n"
-    except Exception:
-        pass
-
-    # Build personalized greeting message using same logic as generate_personalized_greeting
-    @sync_to_async
-    def _get_bot_settings_greeting(user, lang):
-        try:
-            from .models import BotSettings
-            bot_settings = BotSettings.objects.get(user=user)
-            
-            # Map simple language codes to actual model field names
-            field_map = {
-                'en': 'greeting_english',
-                'hi': 'greeting_hindi',
-                'zh': 'greeting_chinese',
-                'fr': 'greeting_french'
-            }
-            
-            field_name = field_map.get(lang, 'greeting_english')
-            return getattr(bot_settings, field_name, None) or bot_settings.greeting_english
-        except Exception:
-            return None
-    
-    custom_greeting_template = await _get_bot_settings_greeting(call.user, language)
-    
-    # Default greetings by language
-    default_base_greetings = {
-        'en': "Hello! {name} I'm calling from {company_name}. How can I help you today?",
-        'hi': "नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रही हूं। आज मैं आपकी कैसे मदद कर सकती हूं?",
-        'zh': "你好！{name} 我是从{company_name}打来的电话。今天我能为您做些什么？",
-        'fr': "Bonjour! {name} Je vous appelle de la part de {company_name}. Comment puis-je vous aider aujourd'hui ?"
-    }
-    
-    greeting_msg = default_base_greetings.get(language, default_base_greetings['en']).replace("{name}", greeting_name).replace("{company_name}", company_name)
-    
-    if custom_greeting_template:
-        # Use the same replacement logic as generate_personalized_greeting
-        greeting_msg = custom_greeting_template.replace("{name}", greeting_name).replace("{{name}}", greeting_name)
-        if company_name:
-            greeting_msg = greeting_msg.replace("{company_name}", company_name).replace("{{company_name}}", company_name)
-        # Get product context for greeting replacements
-        product_context_for_greeting = None
-        if lead and hasattr(lead, "product") and lead.product:
-            product_context_for_greeting = {
-                "title": lead.product.title,
-                "description": lead.product.description,
-            }
-        elif call.product_context:
-            product_context_for_greeting = _parse_product_context(call.product_context)
-        # Replace product/description if present
-        if product_context_for_greeting and isinstance(product_context_for_greeting, dict):
-            product_title = product_context_for_greeting.get('title', 'this product')
-            greeting_msg = greeting_msg.replace("{product}", product_title).replace("{{product}}", product_title)
-
-    language_config = LANGUAGE_CONFIG[language]
-
-    # Current time for scheduling context
-    now_local = timezone.localtime(timezone.now())
-    current_time_str = now_local.strftime("%A, %B %d, %Y at %I:%M %p")
-
-    # Build simple, focused instructions
-    instructions = f"""You are an AI Agent for {company_name}.
-    
-    CURRENT DATE AND TIME: {current_time_str}
-    (Use this to calculate relative times like "tomorrow" or "next Monday")
-
-    Greeting: "{greeting_msg}"
-    
-    STYLE AND TONE:
-    - You must sound like a REAL HUMAN agent, not an AI.
-    - {language_config['voice_hint']}
-    - Do not be too formal. Be professional but conversational.
-    - Vary your pitch and tone naturally.
-    
-    CONVERSATION PRIORITY:
-    1. **ANSWER THE USER'S QUESTION** (Highest Priority)
-    2. Provide product details from context.
-    3. ONLY ask for a schedule/callback if the user EXPLICITLY requests it or shows high interest.
-    
-    CONVERSATION FLOW:
-    1. **GREET**: Start with the greeting above.
-    2. **WAIT**: AFTER greeting, STOP talking and WAIT for the user to respond.
-    3. **LISTEN & ANSWER**: Listen to the user's question, check PRODUCT CONTEXT, and answer.
-    4. **CLOSE**: If the user indicates they are done, not interested, or says goodbye, use the `end_call` tool.
-
-    CRITICAL INSTRUCTIONS:
-    - **WAIT FOR USER**: After the greeting "{greeting_msg}", you MUST wait for the user to speak.
-    - **CHECK CONTEXT**: Always check PRODUCT CONTEXT below before answering.
-    - **DYNAMIC DETAILS**: If the user asks for more details, technical specifications, or pricing that isn't in the context below, use the `get_product_details` tool to fetch live data.
-    - **DO NOT LOOP**: Do not keep asking the same question if the user is asking something else.
-    - **DETECT HANGUP**: If user says "stop calling", "not interested", "wrong number", or "bye", call the `end_call` tool immediately.
-
-    PRODUCT CONTEXT:
-    {product_block if product_block else "ERROR: No product information available."}
-
-    SCHEDULING:
-    - **PROACTIVE OFFER**: In every conversation, you SHOULD ask if they would like to schedule a **FREE demo** of the product.
-    - **ONLY** use these tools if the user specifically asks to schedule or agrees to a suggestion.
-    - **CALLBACKS**: If user asks for a callback, use `schedule_callback`.
-    - **DEMOS**: If user agrees to a demo, ask for a date and time and use `schedule_demo`.
-    - **PRODUCT DETAILS**: Use `get_product_details` ONLY if specific info (like price or specs) is missing from the context above.
-    - **ALWAYS confirm**: "Great! I have scheduled your product demo for [repeat time]. Is there anything else?"
-
-    RULES:
-    1. Answer product questions from context. If missing, use `get_product_details` BEFORE giving up.
-    2. If info still missing after tool call -> "I don't have that specific information."
-    3. Unrelated questions -> "I can only help with product-related queries."
-    4. Keep answers short (2-3 sentences).
-    
-    Start the conversation by sending the greeting, then waiting.
-    """
-
-    return instructions
+# Helper functions moved to realtime_utils.py
 
 
 def _compute_stream_url(call_id: str) -> str:
@@ -457,8 +110,8 @@ class ResponseTracker:
 class LocalAudioHandler:
     """Handle local audio capture and playback for testing mode."""
     
-    def __init__(self, openai_ws, audio_callback):
-        self.openai_ws = openai_ws
+    def __init__(self, provider, audio_callback):
+        self.provider = provider
         self.audio_callback = audio_callback  # Callback to send audio to OpenAI
         self._running = False
         self._audio_thread = None
@@ -676,13 +329,13 @@ class RealtimeCallSession:
         self.call_id = call_id
         self.call: Optional[Call] = None
         self.bot_settings: Optional[BotSettings] = None
-        self.openai_ws = None
         self.api_key: Optional[str] = None
         self.stream_sid: Optional[str] = None
         self._audio_buffer = bytearray()
         self._samples_since_commit = 0
         self._pending_response = False
         self._current_response = ResponseTracker()
+        self.provider = None
         
         # Greeting state
         self._greeting_sent = False
@@ -779,13 +432,17 @@ class RealtimeCallSession:
             if not self.api_key:
                 logger.error("❌ CRITICAL: No API Key found for this call!")
 
+            # Initialize Provider
+            self.provider = ProviderFactory.get_provider(self)
+            logger.info("Using provider: %s", self.provider.__class__.__name__)
+
             # Try to connect with retry logic
             connection_success = False
             last_error = None
             for attempt in range(self._retry_attempts):
                 try:
                     await asyncio.wait_for(
-                        self._connect_openai(),
+                        self.provider.connect(),
                         timeout=self._connection_timeout
                     )
                     connection_success = True
@@ -802,7 +459,7 @@ class RealtimeCallSession:
                         await asyncio.sleep(self._retry_delay * (attempt + 1))  # Exponential backoff
             
             if not connection_success:
-                logger.error("Failed to connect to OpenAI Realtime API after %d attempts: %s", self._retry_attempts, last_error)
+                logger.error("Failed to connect to Provider after %d attempts: %s", self._retry_attempts, last_error)
                 if self._enable_fallback:
                     logger.warning("Falling back to non-realtime mode due to connection failure")
                     await self._fallback_to_non_realtime()
@@ -810,253 +467,84 @@ class RealtimeCallSession:
                 await self.websocket.close(code=1011, reason="Connection failed")
                 return
 
+            # --- PREPARE GREETING ---
+            lead = getattr(self.call, "lead", None)
+            greeting_name = lead.name if lead and lead.name else "there"
+            company_name = getattr(self.call.user, "company_name", "our company") if self.call.user else "our company"
+            
+            # Get product context for greeting
+            product_context = None
+            if lead and hasattr(lead, "product") and lead.product:
+                product_context = {
+                    "title": lead.product.title,
+                    "description": lead.product.description or '',
+                }
+            elif self.call.product_context:
+                product_context = _parse_product_context(self.call.product_context)
+            
+            greeting_text = f"Hello! {greeting_name} I'm calling from {company_name}. How may I help you today?"
+            if self.bot_settings:
+                lead_lang = _normalize_language(getattr(lead, "preferred_language", "en")) if lead else "en"
+                
+                default_greetings = {
+                    'en': "Hello! {name} I'm calling from {company_name}. How may I help you today?",
+                    'hi': "नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रही हूं। आज मैं आपकी कैसे मदद कर सकती हूं?",
+                    'zh': "你好！{name} 我是从{company_name}打来的电话。今天我能为您做些什么？",
+                    'fr': "Bonjour! {name} Je vous appelle de la part de {company_name}. Comment puis-je vous aider aujourd'hui ?"
+                }
+                field_map = {'en': 'greeting_english', 'hi': 'greeting_hindi', 'zh': 'greeting_chinese', 'fr': 'greeting_french'}
+                field_name = field_map.get(lead_lang, 'greeting_english')
+                custom_greeting = getattr(self.bot_settings, field_name, None)
+                if not custom_greeting:
+                    custom_greeting = default_greetings.get(lead_lang, default_greetings['en'])
+                if custom_greeting:
+                    greeting_text = custom_greeting.replace("{name}", greeting_name).replace("{{name}}", greeting_name)
+                    greeting_text = greeting_text.replace("{company_name}", company_name).replace("{{company_name}}", company_name)
+                    if product_context:
+                        product_title = product_context.get('title', 'this product')
+                        greeting_text = greeting_text.replace("{product}", product_title).replace("{{product}}", product_title)
+            
+            self._greeting_text = greeting_text
+            logger.info("Greeting prepared: %s", greeting_text)
+
+            # --- INITIALIZE LOCAL AUDIO ---
+            if self._use_local_audio:
+                logger.info("Initializing local audio handler for call %s", self.call_id)
+                async def local_audio_callback(audio_data: bytes):
+                    await self._send_local_audio_to_provider(audio_data)
+                
+                try:
+                    self._local_audio_handler = LocalAudioHandler(self.provider, local_audio_callback)
+                    if self._local_audio_handler.start():
+                        logger.info("✓ Local audio mode ACTIVE")
+                    else:
+                        logger.error("✗ Failed to start local audio handler")
+                        self._use_local_audio = False
+                except Exception as e:
+                    logger.exception("Exception initializing local audio: %s", e)
+                    self._use_local_audio = False
+
             logger.info("Starting bridge loop for call %s", self.call_id)
-            print(f"[REALTIME SESSION] Starting bridge loop for call {self.call_id}")
             await self._bridge_loop()
-            print(f"[REALTIME SESSION] Bridge loop COMPLETED for call {self.call_id}")
             logger.info("Bridge loop completed for call %s", self.call_id)
         except Exception as exc:  # pylint: disable=broad-except
-            print(f"[REALTIME SESSION] Exception in start(): {exc}")
-            # Check if it's a connection error (websocket closed)
-            if "websocket" in str(exc).lower() or "connection" in str(exc).lower():
-                logger.info("Twilio websocket disconnected for call %s", self.call_id)
-            else:
-                logger.exception("Realtime session error for call %s: %s", self.call_id, exc)
-                # Try fallback if enabled
-                if self._enable_fallback and not self._closed:
-                    logger.warning("Attempting fallback to non-realtime mode due to error")
-                    try:
-                        await self._fallback_to_non_realtime()
-                    except Exception as fallback_error:
-                        logger.error("Fallback also failed: %s", fallback_error)
+            logger.exception("Realtime session error for call %s: %s", self.call_id, exc)
+            if self._enable_fallback and not self._closed:
+                await self._fallback_to_non_realtime()
         finally:
             await self._shutdown()
 
-    async def _connect_openai(self) -> None:
-        model = getattr(settings, "OPENAI_REALTIME_MODEL", "gpt-4o-realtime-preview-2024-12-17")
-        uri = f"wss://api.openai.com/v1/realtime?model={model}"
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "OpenAI-Beta": "realtime=v1",
-        }
-        self.openai_ws = await ws_connect(uri, extra_headers=headers, ping_interval=None)
 
-        instructions = await build_session_instructions(self.call)
-        logger.info("Session instructions generated for call %s (length: %d chars)", self.call_id, len(instructions))
-        
-        # logger.debug("Instructions preview: %s", instructions[:500] if len(instructions) > 500 else instructions)
-        
-        # Determine voice based on language
-        lead = getattr(self.call, "lead", None)
-        language_code = "en"
-        if lead and lead.preferred_language:
-            language_code = _normalize_language(lead.preferred_language)
-        
-        # Get voice from config or fallback to default self._voice
-        selected_voice = LANGUAGE_CONFIG.get(language_code, {}).get("voice", self._voice)
-        logger.info("Selected voice '%s' for language '%s'", selected_voice, language_code)
 
-        session_update = {
-            "type": "session.update",
-            "session": {
-                "voice": selected_voice,
-                "instructions": instructions,
-                "modalities": ["text", "audio"],
-                # OpenAI's built-in STT - DISABLED per user request
-                # "input_audio_transcription": {
-                #     "model": "whisper-1"
-                # },
-                # "input_audio_transcription": None, # Removed key entirely to be safe
-                "turn_detection": {
-                    "type": "server_vad",
-                    "threshold": 0.6,
-                    "prefix_padding_ms": 300,
-                    "silence_duration_ms": 800,
-                },
-                "tools": [
-                    {
-                        "type": "function",
-                        "name": "end_call",
-                        "description": "End the call when the user indicates into end conversation, is not interested, or says goodbye.",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "reason": {
-                                    "type": "string",
-                                    "enum": ["user_hangup", "not_interested", "call_completed", "callback_requested"],
-                                    "description": "The reason for ending the call."
-                                },
-                                "lead_status": {
-                                    "type": "string",
-                                    "enum": ["converted", "interested", "not_interested", "completed"],
-                                    "description": "The determined status of the lead/call."
-                                }
-                            },
-                            "required": ["reason"]
-                        }
-                    }
-                ],
-                "tool_choice": "auto",
-            },
-        }
-
-        # Add scheduling tools
-        session_update["session"]["tools"].extend([
-            {
-                "type": "function",
-                "name": "schedule_callback",
-                "description": "Schedule a follow-up phone callback for the user.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "datetime": {
-                            "type": "string",
-                            "description": "ISO 8601 formatted date and time for the callback (e.g. 2024-01-20T15:00:00). Calculate from relative terms like 'tomorrow afternoon' based on CURRENT DATE AND TIME."
-                        },
-                        "notes": {
-                            "type": "string",
-                            "description": "Any specific notes or topics for the callback."
-                        }
-                    },
-                    "required": ["datetime"]
-                }
-            },
-            {
-                "type": "function",
-                "name": "schedule_demo",
-                "description": "Schedule a product demo for the user.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "datetime": {
-                            "type": "string",
-                            "description": "ISO 8601 formatted date and time for the demo."
-                        },
-                        "notes": {
-                            "type": "string",
-                            "description": "Notes about the demo (e.g., specific questions they have)."
-                        }
-                    },
-                    "required": ["datetime"]
-                }
-            },
-            {
-                "type": "function",
-                "name": "get_product_details",
-                "description": "Fetch detailed information about a product including price, features, and description.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "product_id": {
-                            "type": "integer",
-                            "description": "The ID of the product to fetch details for."
-                        }
-                    }
-                }
-            }
-        ])
-        
-        print(f"\n{'='*80}")
-        print(f"[OPENAI SESSION] Session configuration:")
-        print(f"  Model: {model}")
-        print(f"  Voice: {selected_voice} (Logic: {language_code} -> {selected_voice})")
-        print(f"  Modalities: ['text', 'audio']")
-        print(f"  Input Audio Transcription: DISABLED (User request)")
-        print(f"  Turn Detection: server_vad")
-        print(f"  Flow: Twilio Audio → OpenAI VAD → OpenAI STT → OpenAI Realtime → Audio → Twilio")
-        print(f"{'='*80}\n")
-        await self.openai_ws.send(json.dumps(session_update))
-        logger.info("✓ Session update sent to OpenAI for call %s", self.call_id)
-        
-        # Prepare greeting text (will be sent when call is connected)
-        # Store greeting text to send when Twilio stream is ready
-        lead = getattr(self.call, "lead", None)
-        greeting_name = lead.name if lead and lead.name else "there"
-        company_name = getattr(self.call.user, "company_name", "our company") if self.call.user else "our company"
-        
-        # Get product context for greeting
-        product_context = None
-        if lead and hasattr(lead, "product") and lead.product:
-            product_context = {
-                "title": lead.product.title,
-                "description": lead.product.description or '',
-            }
-        elif self.call.product_context:
-            product_context = _parse_product_context(self.call.product_context)
-        
-        # Format greeting using the same logic as generate_personalized_greeting
-        greeting_text = f"Hello! {greeting_name} I'm calling from {company_name}. How may I help you today? Do let me know your query related to our products."
-        if self.bot_settings:
-            lead_lang = _normalize_language(getattr(lead, "preferred_language", "en")) if lead else "en"
-            
-            # Default greeting templates by language (with placeholders) - same as webhook_views
-            default_greetings = {
-                'en': "Hello! {name} I'm calling from {company_name}. How may I help you today? Do let me know your entry related to our products.",
-                'hi': "नमस्ते! {name} मैं {company_name} की तरफ से कॉल कर रही हूं। आज मैं आपकी कैसे मदद कर सकती हूं?",
-                'zh': "你好！{name} 我是从{company_name}打来的电话。今天我能为您做些什么？",
-                'fr': "Bonjour! {name} Je vous appelle de la part de {company_name}. Comment puis-je vous aider aujourd'hui ?"
-            }
-
-            # Map simple language codes to actual model field names
-            field_map = {
-                'en': 'greeting_english',
-                'hi': 'greeting_hindi',
-                'zh': 'greeting_chinese',
-                'fr': 'greeting_french'
-            }
-            
-            field_name = field_map.get(lead_lang, 'greeting_english')
-            custom_greeting = getattr(self.bot_settings, field_name, None)
-            
-            if not custom_greeting:
-                custom_greeting = default_greetings.get(lead_lang, default_greetings['en'])
-            
-            if custom_greeting:
-                # Use the same replacement logic as generate_personalized_greeting
-                greeting_text = custom_greeting.replace("{name}", greeting_name).replace("{{name}}", greeting_name)
-                if company_name:
-                    greeting_text = greeting_text.replace("{company_name}", company_name).replace("{{company_name}}", company_name)
-                if product_context and isinstance(product_context, dict):
-                    product_title = product_context.get('title', 'this product')
-                    greeting_text = greeting_text.replace("{product}", product_title).replace("{{product}}", product_title)
-        
-        # Store greeting text to send when stream is ready
-        self._greeting_text = greeting_text
-        logger.info("Greeting prepared (will send when call connects): %s", greeting_text)
-        
-        # Initialize local audio handler if enabled
-        if self._use_local_audio:
-            logger.info("Initializing local audio handler for call %s", self.call_id)
-            async def local_audio_callback(audio_data: bytes):
-                """Callback to send local audio to OpenAI."""
-                await self._send_local_audio_to_openai(audio_data)
-            
-            try:
-                self._local_audio_handler = LocalAudioHandler(self.openai_ws, local_audio_callback)
-                logger.info("LocalAudioHandler created, attempting to start...")
-                if self._local_audio_handler.start():
-                    logger.info("✓✓✓ Local audio mode ACTIVE - microphone and speakers ready for call %s", self.call_id)
-                else:
-                    logger.error("✗✗✗ Failed to start local audio handler for call %s", self.call_id)
-                    logger.warning("Falling back to Twilio mode")
-                    self._use_local_audio = False
-            except Exception as e:
-                logger.exception("Exception while initializing local audio handler: %s", e)
-                self._use_local_audio = False
-
-    async def _send_local_audio_to_openai(self, audio_data: bytes):
-        """Send local audio input to OpenAI Realtime API."""
+    async def _send_local_audio_to_provider(self, audio_data: bytes):
+        """Send local audio input to the current voice provider."""
         try:
-            # Audio is already at 16kHz, 16-bit PCM from local mic
-            # Convert to base64 and send to OpenAI
-            audio_b64 = base64.b64encode(audio_data).decode("utf-8")
-            await self.openai_ws.send(
-                json.dumps({"type": "input_audio_buffer.append", "audio": audio_b64})
-            )
-            await self.openai_ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
-            logger.debug("Sent %d bytes of local audio to OpenAI", len(audio_data))
+            if self.provider:
+                await self.provider.send_audio(audio_data)
+                await self.provider.commit_audio()
+                logger.debug("Sent %d bytes of local audio to provider", len(audio_data))
         except Exception as exc:
-            logger.exception("Error sending local audio to OpenAI: %s", exc)
+            logger.exception("Error sending local audio to provider: %s", exc)
 
     async def _bridge_loop(self) -> None:
         # await self.websocket.accept() # Removed: Already accepted in handler
@@ -1067,10 +555,10 @@ class RealtimeCallSession:
             logger.info("Local audio mode: Using local microphone/speakers, websocket for control only")
             # Create a modified Twilio consumer that skips media but handles start/ping
             twilio_task = asyncio.create_task(self._consume_twilio_local_mode())
-            openai_task = asyncio.create_task(self._consume_openai())
+            provider_task = asyncio.create_task(self._consume_provider())
 
             done, pending = await asyncio.wait(
-                {twilio_task, openai_task},
+                {twilio_task, provider_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
 
@@ -1081,12 +569,12 @@ class RealtimeCallSession:
                     raise task.exception()
             return
         
-        # Normal mode: bridge Twilio and OpenAI
+        # Normal mode: bridge Twilio and Provider
         twilio_task = asyncio.create_task(self._consume_twilio())
-        openai_task = asyncio.create_task(self._consume_openai())
+        provider_task = asyncio.create_task(self._consume_provider())
 
         done, pending = await asyncio.wait(
-            {twilio_task, openai_task},
+            {twilio_task, provider_task},
             return_when=asyncio.FIRST_COMPLETED,
         )
 
@@ -1221,21 +709,16 @@ class RealtimeCallSession:
                 logger.exception("Error processing Twilio message: %s", e)
                 break
 
-    async def _consume_openai(self) -> None:
+    async def _consume_provider(self) -> None:
+        """Listen for messages from the AI provider and route to Twilio/handlers."""
         try:
-            async for raw in self.openai_ws:
-                # Check if call was closed/terminated
-                if self._closed or (self.openai_ws and self.openai_ws.closed):
-                    logger.info("Call marked as closed, breaking OpenAI consumer loop")
+            async for event in self.provider.listen():
+                if self._closed:
                     break
-                
-                event = json.loads(raw)
-                await self._handle_openai_event(event)
+                await self._handle_provider_event(event)
         except Exception as e:
             if not self._closed:
-                logger.exception("Error in OpenAI consumer: %s", e)
-            else:
-                logger.info("OpenAI consumer ended (call was closed)")
+                logger.exception("Error in provider consumer: %s", e)
 
     def _has_significant_audio(self, audio_data: bytes) -> bool:
         """Check if audio data contains significant speech (not just silence)."""
@@ -1336,69 +819,34 @@ class RealtimeCallSession:
             should_flush = buffer_duration >= 0.1
             
             if should_flush:
-                # Only flush if websockets are still open
-                if not self._closed and self.openai_ws and not self.openai_ws.closed:
+                # Only flush if provider is ready
+                if not self._closed and self.provider:
                     # logger.debug("Flushing audio buffer (duration=%.2fs)", buffer_duration)
                     await self._flush_audio_buffer(force=True)
                 else:
-                    logger.debug("Skipping audio flush - websocket closed or session ended")
+                    logger.debug("Skipping audio flush - provider not connected or session ended")
         except Exception as exc:  # pylint: disable=broad-except
             logger.exception("Audio conversion failed for call %s: %s", self.call_id, exc)
 
 
     
     async def _flush_audio_buffer(self, force: bool = False) -> None:
-        """Send audio buffer to OpenAI - OpenAI handles VAD and transcription automatically."""
-        # Check if session is closed or websocket is disconnected
-        if self._closed:
-            logger.debug("Skipping audio flush - session closed")
-            return
-        
-        if not self.openai_ws:
-            logger.debug("Skipping audio flush - OpenAI websocket not initialized")
-            return
-        
-        if self.openai_ws.closed:
-            logger.debug("Skipping audio flush - OpenAI websocket closed")
+        """Send audio buffer to the active provider."""
+        if self._closed or not self.provider:
             return
         
         if not self._audio_buffer:
             return
             
-        # Optimization: We removed the "safety net" thresholds because they caused latency.
-        # We now rely on frequent flushing and OpenAI VAD.
-
         audio_chunk = bytes(self._audio_buffer)
         self._audio_buffer.clear()
         self._samples_since_commit = 0
 
         try:
-            audio_b64 = base64.b64encode(audio_chunk).decode("utf-8")
-            # chunk_duration_ms = (len(audio_chunk) // SAMPLE_WIDTH / OPENAI_INPUT_SAMPLE_RATE) * 1000
-            
-            # logger.debug("Flushing audio buffer: %d bytes (%.1fms of audio) to OpenAI", 
-            #             len(audio_chunk), chunk_duration_ms)
-            
-            # Double-check websocket is still open before sending
-            if self.openai_ws.closed or self._closed:
-                logger.warning("Websocket closed during flush preparation, skipping send")
-                return
-            
-            await self.openai_ws.send(
-                json.dumps({"type": "input_audio_buffer.append", "audio": audio_b64})
-            )
-            # CRITICAL FIX: Do NOT send 'input_audio_buffer.commit' here.
-            # We are streaming partial chunks (every ~100ms).
-            # Sending 'commit' forces the model to evaluate speech, causing it to break sentences 
-            # into fragments (e.g. "Tell me" -> Answer -> "more" -> Answer).
-            # We strictly rely on OpenAI's Server VAD to detect when silence occurs and trigger the response.
-            # await self.openai_ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
-            
-            # logger.debug("Audio buffer committed to OpenAI (Low Latency Mode)")
-        except Exception as exc:  # pylint: disable=broad-except
-            # Handle connection closed errors gracefully
-            if "closed" in str(exc).lower() or "ConnectionClosed" in str(type(exc).__name__):
-                logger.info("OpenAI websocket closed during audio flush (call may be ending): %s", exc)
+            await self.provider.send_audio(audio_chunk)
+        except Exception as exc:
+            logger.error("Failed to send audio to provider: %s", exc)
+            if "closed" in str(exc).lower():
                 self._closed = True
             else:
                 logger.exception("Error flushing audio buffer to OpenAI for call %s: %s", self.call_id, exc)
@@ -1406,7 +854,7 @@ class RealtimeCallSession:
     # Rely on server-side VAD to trigger responses. We intentionally do not
     # call response.create here to avoid premature generic replies.
 
-    async def _handle_openai_event(self, event: dict) -> None:
+    async def _handle_provider_event(self, event: dict) -> None:
         event_type = event.get("type")
         
         # Log important OpenAI events for debugging
@@ -1624,10 +1072,12 @@ class RealtimeCallSession:
                         await self.websocket.close(code=1000, reason="Tool invoked end_call")
                         
                 elif tool_name == "schedule_callback":
-                    await self._handle_schedule_callback(arguments)
+                    result = await self._handle_schedule_callback(arguments)
+                    await self._send_tool_output(call_id, result)
                     
                 elif tool_name == "schedule_demo":
-                     await self._handle_schedule_demo(arguments)
+                    result = await self._handle_schedule_demo(arguments)
+                    await self._send_tool_output(call_id, result)
                 
                 elif tool_name == "get_product_details":
                      await self._handle_get_product_details(arguments, call_id)
@@ -1668,10 +1118,11 @@ class RealtimeCallSession:
                     schedule_callback(self.call.lead, dt)
                     self._callback_scheduled = True
                     logger.info("Values: Scheduled callback for %s", dt)
-                    # We could optionally send a confirmation response back to the model here
-                    # But the model instruction says to confirm verbially.
+                    return f"Successfully scheduled callback for {dt}"
+            return "Error: Internal Failure"
         except Exception as e:
             logger.error("Failed to schedule callback: %s", e)
+            return f"Error: {str(e)}"
 
     @sync_to_async
     def _handle_schedule_demo(self, args: dict):
@@ -1710,12 +1161,16 @@ class RealtimeCallSession:
                     # Update call conversion status
                     self.call.conversion_status = 'converted'
                     self.call.save(update_fields=['conversion_status'])
+                    return f"Successfully scheduled demo for {dt}"
                 else:
                     logger.error("[SCHEDULE DEMO] Missing call or lead object. Call: %s, Lead: %s", self.call, getattr(self.call, 'lead', 'None'))
+                    return "Error: Missing call or lead context"
             else:
                 logger.error("[SCHEDULE DEMO] No timestamp provided in arguments")
+                return "Error: No datetime provided"
         except Exception as e:
             logger.error("Failed to schedule demo: %s", e, exc_info=True)
+            return f"Error: {str(e)}"
 
     async def _handle_get_product_details(self, args: dict, call_id: str):
         """Fetch product details and send back to OpenAI as tool output."""
@@ -1750,20 +1205,9 @@ class RealtimeCallSession:
             await self._send_tool_output(call_id, f"Error: Failed to fetch product details: {str(e)}")
 
     async def _send_tool_output(self, call_id: str, content: str):
-        """Helper to send tool output back to OpenAI."""
-        if self.openai_ws and self.openai_ws.open:
-            tool_output_event = {
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "function_call_output",
-                    "call_id": call_id,
-                    "output": content
-                }
-            }
-            await self.openai_ws.send(json.dumps(tool_output_event))
-            
-            # Request a response after providing tool output
-            await self.openai_ws.send(json.dumps({"type": "response.create"}))
+        """Helper to send tool output back to provider."""
+        if self.provider:
+            await self.provider.send_tool_output(call_id, content)
 
     @sync_to_async
     def _update_call_disposition(self, reason: str, lead_status: str):
@@ -1816,13 +1260,10 @@ class RealtimeCallSession:
             # Mark as cancelled to prevent further audio from being sent
             self._response_cancelled = True
             
-            # Send cancel event to OpenAI
-            cancel_event = {
-                "type": "response.cancel",
-                "response_id": self._response_id
-            }
-            await self.openai_ws.send(json.dumps(cancel_event))
-            logger.info("Sent response.cancel for response ID: %s", self._response_id)
+            # Interrupt the current provider response
+            if self.provider:
+                await self.provider.interrupt()
+            logger.info("Sent interrupt/cancel to provider for response ID: %s", self._response_id)
             
             # CRITICAL: Send clear event to Twilio to stop current audio playback immediately
             if self.stream_sid:
@@ -1841,7 +1282,7 @@ class RealtimeCallSession:
         except Exception as exc:
             logger.exception("Error canceling response: %s", exc)
 
-    async def _send_audio_to_twilio(self, audio_b64: str) -> None:
+    async def _send_audio_to_twilio(self, audio_b64: str, input_sample_rate: Optional[int] = None) -> None:
         # Don't send audio if response was cancelled
         if self._response_cancelled:
             return
@@ -1860,14 +1301,18 @@ class RealtimeCallSession:
         if not self.stream_sid:
             return
         try:
-            # OpenAI Realtime API outputs 24kHz PCM audio
-            pcm24k = base64.b64decode(audio_b64)
-            # Convert 24kHz -> 8kHz for Twilio Media Streams
+            # Decode base64 audio to raw PCM
+            pcm_input = base64.b64decode(audio_b64)
+            
+            # Get input sample rate from provider if not specified
+            in_rate = input_sample_rate or getattr(self.provider, "output_sample_rate", OPENAI_OUTPUT_SAMPLE_RATE)
+            
+            # Convert incoming audio -> 8kHz for Twilio Media Streams
             pcm8k, _ = audioop.ratecv(
-                pcm24k,
+                pcm_input,
                 SAMPLE_WIDTH,
                 CHANNELS,
-                OPENAI_OUTPUT_SAMPLE_RATE,  # 24kHz from OpenAI
+                in_rate,
                 TWILIO_SAMPLE_RATE,  # 8kHz for Twilio
                 None,
             )
@@ -1920,30 +1365,18 @@ class RealtimeCallSession:
         
         try:
             self._greeting_sent = True
-            print(f"\n[GREETING] Sending greeting immediately after call connection: '{self._greeting_text}'")
             logger.info("✓ Sending greeting immediately after call connection: %s", self._greeting_text)
             
-            # Send greeting using response.create to make bot speak it immediately
-            # Using 'instructions' is stronger than 'input' for forcing specific speech without waiting for turn
             self._greeting_time = time.time()
             
-            # CLEAR BUFFER: Explicitly clear any noise/phantom audio that arrived before this
-            await self.openai_ws.send(json.dumps({"type": "input_audio_buffer.clear"}))
-            
-            initial_response = {
-                "type": "response.create",
-                "response": {
-                    "modalities": ["text", "audio"],
-                    "instructions": f"Say exactly this greeting: \"{self._greeting_text}\". After saying this, DO NOT SPEAK FURTHER. Wait for the user to reply.",
-                },
-            }
-            await self.openai_ws.send(json.dumps(initial_response))
+            # Use the provider-agnostic send_text method with role="assistant"
+            # This ensures hybrid providers add it to history without triggering LLM
+            await self.provider.send_text(self._greeting_text, role="assistant")
             self._pending_response = True
-            print(f"[GREETING] ✓ Greeting sent successfully")
-            logger.info("✓ Greeting response.create sent to OpenAI")
+            logger.info("✓ Greeting sent successfully via provider")
+            
         except Exception as e:
             logger.error(f"Error sending greeting: {e}")
-            print(f"[GREETING] ✗ Error sending greeting: {e}")
     
     async def _wait_and_trigger_response_if_needed(self, transcription: str) -> None:
         """Wait for OpenAI to auto-generate a response, and if it doesn't, explicitly trigger one."""
@@ -1961,15 +1394,8 @@ class RealtimeCallSession:
                 # Explicitly trigger a response
                 # OpenAI Realtime API will use the session instructions and conversation context to generate an appropriate response
                 try:
-                    response_create = {
-                        "type": "response.create",
-                        "response": {
-                            "modalities": ["text", "audio"],
-                        },
-                    }
-                    await self.openai_ws.send(json.dumps(response_create))
-                    print(f"[RESPONSE] ✅ Explicitly triggered response.create for user input: '{transcription}'")
-                    logger.info("Explicitly triggered response.create for transcription: %s", transcription)
+                    await self.provider.trigger_response()
+                    logger.info("Explicitly triggered response via provider for transcription: %s", transcription)
                     self._transcription_pending_response = False
                 except Exception as e:
                     logger.error("Error explicitly triggering response: %s", e)
@@ -2034,27 +1460,17 @@ class RealtimeCallSession:
                 
                 # Send termination response using response.create to ensure it's spoken
                 try:
-                    # Send the termination response as a response.create to make bot speak it
-                    termination_response_event = {
-                        "type": "response.create",
-                        "response": {
-                            "modalities": ["text", "audio"],
-                            "input": termination_response,
-                        },
-                    }
-                    await self.openai_ws.send(json.dumps(termination_response_event))
-                    print(f"[TERMINATION] Sent termination response.create event")
-                    logger.info(f"[TERMINATION] Sent termination response.create event")
+                    # Send the termination response via the provider
+                    await self.provider.send_text(termination_response)
+                    logger.info(f"[TERMINATION] Sent termination response via provider")
                     
                     # Wait for response to be spoken, then close
                     await asyncio.sleep(5)  # Give time for response to be spoken
                     
                     # End the call gracefully
-                    print(f"[TERMINATION] Closing call after termination response...")
                     await self._end_call_gracefully()
                 except Exception as e:
                     logger.error(f"Error sending termination response: {e}")
-                    print(f"[TERMINATION] Error: {e}, closing call anyway...")
                     await self._end_call_gracefully()
         except Exception as e:
             logger.warning(f"Error checking termination: {e}")
@@ -2078,13 +1494,12 @@ class RealtimeCallSession:
                 except Exception as e:
                     logger.warning(f"Error updating call status: {e}")
             
-            # Close websockets
+            # Close Provider
             try:
-                if self.openai_ws and not self.openai_ws.closed:
-                    await self.openai_ws.close()
-                    print(f"[TERMINATION] OpenAI websocket closed")
+                if self.provider:
+                    await self.provider.close()
             except Exception as e:
-                logger.warning(f"Error closing OpenAI websocket: {e}")
+                logger.warning(f"Error closing provider: {e}")
             
             try:
                 if self.websocket.application_state != WebSocketState.DISCONNECTED:
@@ -2103,10 +1518,10 @@ class RealtimeCallSession:
         """Fallback to non-realtime mode when realtime fails"""
         logger.info("Falling back to non-realtime mode for call %s", self.call_id)
         try:
-            # Close OpenAI connection
-            if self.openai_ws and not self.openai_ws.closed:
+            # Close Provider connection
+            if self.provider:
                 try:
-                    await self.openai_ws.close()
+                    await self.provider.close()
                 except Exception:
                     pass
             
@@ -2146,10 +1561,10 @@ class RealtimeCallSession:
                 logger.debug("Error stopping local audio handler", exc_info=True)
         
         try:
-            if self.openai_ws and not self.openai_ws.closed:
-                await self.openai_ws.close()
+            if self.provider:
+                await self.provider.close()
         except Exception:  # pylint: disable=broad-except
-            logger.debug("Error closing OpenAI websocket", exc_info=True)
+            logger.debug("Error closing provider connection", exc_info=True)
         try:
             if self.websocket.application_state != WebSocketState.DISCONNECTED:
                 await self.websocket.close()
